@@ -35,10 +35,11 @@ def _process_single_job(job: dict) -> dict:
     full_out = Path(job["full_out"])
     min_valid_ratio = float(job["min_valid_ratio"])
     target_frames = int(job["target_frames"])
+    trim_idle = bool(job.get("trim_idle", False))
 
     try:
         arr_126, arr_255, valid_ratio, orig_frames = extract_clip_with_meta(
-            video_path, target_frames=target_frames
+            video_path, target_frames=target_frames, trim_idle=trim_idle
         )
         if valid_ratio < min_valid_ratio:
             return {
@@ -74,12 +75,14 @@ def _process_single_job(job: dict) -> dict:
 def build_jobs(
     concept_map: List[dict],
     data_root: Path,
+    langs: Tuple[str, ...],
     min_valid_ratio: float,
     target_frames: int,
+    trim_idle: bool = False,
     dry_run_limit: int | None = None,
 ) -> List[dict]:
     jobs: List[dict] = []
-    for lang in ("isl", "asl"):
+    for lang in langs:
         splits_path = data_root / f"splits_{lang}.json"
         if not splits_path.exists():
             raise FileNotFoundError(f"Split manifest not found: {splits_path}")
@@ -113,6 +116,7 @@ def build_jobs(
                     "full_out": str(full_dir / f"{cid}_{stem}.npy"),
                     "min_valid_ratio": min_valid_ratio,
                     "target_frames": target_frames,
+                    "trim_idle": trim_idle,
                 }
             )
         if dry_run_limit is not None:
@@ -125,6 +129,7 @@ def select_canonical_poses(
     results: List[dict],
     concept_map: List[dict],
     data_root: Path,
+    langs: Tuple[str, ...],
 ) -> Dict[str, Tuple[int, int]]:
     """Pick 1 canonical train-split (30, 255) clip per (lang, concept_id).
 
@@ -143,7 +148,7 @@ def select_canonical_poses(
             by_key_any[(r["lang"], int(r["concept_id"]))].append(r)
 
     summary: Dict[str, Tuple[int, int]] = {}
-    for lang in ("isl", "asl"):
+    for lang in langs:
         canon_dir = data_root / "canonical_poses" / lang
         canon_dir.mkdir(parents=True, exist_ok=True)
         saved = 0
@@ -180,24 +185,31 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Batch extract MediaPipe 126D/255D pose tensors.")
     parser.add_argument("--config", type=Path, default=Path("configs/concept_map.json"))
     parser.add_argument("--data-root", type=Path, default=Path("data"))
+    parser.add_argument("--lang", choices=["all", "isl", "asl"], default="all")
     parser.add_argument("--workers", type=int, default=6)
     parser.add_argument("--min-valid-ratio", type=float, default=0.50)
     parser.add_argument("--target-frames", type=int, default=30)
+    parser.add_argument("--trim-idle", action="store_true", help="Trim leading/trailing idle no-hand frames.")
     parser.add_argument("--dry-run-limit", type=int, default=None)
     args = parser.parse_args()
+
+    langs: Tuple[str, ...] = ("isl", "asl") if args.lang == "all" else (args.lang,)
 
     concept_map: List[dict] = json.loads(args.config.read_text(encoding="utf-8"))
     jobs = build_jobs(
         concept_map=concept_map,
         data_root=args.data_root,
+        langs=langs,
         min_valid_ratio=args.min_valid_ratio,
         target_frames=args.target_frames,
+        trim_idle=args.trim_idle,
         dry_run_limit=args.dry_run_limit,
     )
 
     print(
         f"Starting MediaPipe Holistic batch extraction: {len(jobs)} clips "
-        f"(workers={args.workers}, T={args.target_frames}, min_valid_ratio={args.min_valid_ratio})"
+        f"(langs={langs}, workers={args.workers}, T={args.target_frames}, "
+        f"min_valid_ratio={args.min_valid_ratio}, trim_idle={args.trim_idle})"
     )
     t0 = time.perf_counter()
     results: List[dict] = []
@@ -213,7 +225,7 @@ def main() -> None:
             results.append(fut.result())
 
     elapsed = time.perf_counter() - t0
-    canon_summary = select_canonical_poses(results, concept_map, args.data_root)
+    canon_summary = select_canonical_poses(results, concept_map, args.data_root, langs=langs)
 
     # Print clean summary table
     print("\n" + "=" * 78)
@@ -222,7 +234,7 @@ def main() -> None:
     print(f"{'Lang':<6} | {'Total':>6} | {'Saved':>6} | {'Skipped':>7} | {'Retention':>9} | {'Canonical (>=0.95)':>18}")
     print("-" * 78)
     skipped_items: List[dict] = []
-    for lang in ("isl", "asl"):
+    for lang in langs:
         lang_res = [r for r in results if r["lang"] == lang]
         ok_cnt = sum(1 for r in lang_res if r["status"] == "ok")
         sk = [r for r in lang_res if r["status"] != "ok"]

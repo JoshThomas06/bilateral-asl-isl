@@ -158,11 +158,13 @@ def _resample_sequence(seq: np.ndarray, target_frames: int) -> np.ndarray:
 def extract_clip_with_meta(
     video_path: Union[str, Path],
     target_frames: int = 30,
+    trim_idle: bool = True,
 ) -> Tuple[np.ndarray, np.ndarray, float, int]:
     """Extract normalized (30, 126) and (30, 255) pose tensors plus metadata from a video clip.
 
-    Applies 3-frame hand-dropout carry-forward independently per hand and linear
-    temporal resampling via scipy.interpolate.interp1d.
+    Applies 3-frame hand-dropout carry-forward independently per hand, optional
+    leading/trailing idle-frame trimming (with 1-frame buffer when >=5 active hand
+    frames exist), and linear temporal resampling via scipy.interpolate.interp1d.
 
     Returns:
         (arr_126, arr_255, valid_ratio, orig_frame_count)
@@ -173,6 +175,7 @@ def extract_clip_with_meta(
 
     frames_126 = []
     frames_255 = []
+    active_flags = []
     valid_hand_frames = 0
     total_frames = 0
 
@@ -196,7 +199,9 @@ def extract_clip_with_meta(
                 total_frames += 1
 
                 vec_126, vec_255, left_ok, right_ok = extract_frame(bgr, holistic)
-                if left_ok or right_ok:
+                has_hand = bool(left_ok or right_ok)
+                active_flags.append(has_hand)
+                if has_hand:
                     valid_hand_frames += 1
 
                 # 3-frame carry-forward for left hand (indices 0:63 in vec_126, 45:108 in vec_255)
@@ -237,6 +242,13 @@ def extract_clip_with_meta(
     seq_255 = np.stack(frames_255, axis=0)
     valid_ratio = float(valid_hand_frames) / float(total_frames)
 
+    if trim_idle and valid_hand_frames >= 5:
+        active_indices = [idx for idx, flag in enumerate(active_flags) if flag]
+        start_idx = max(0, active_indices[0] - 1)
+        end_idx = min(total_frames, active_indices[-1] + 2)
+        seq_126 = seq_126[start_idx:end_idx]
+        seq_255 = seq_255[start_idx:end_idx]
+
     arr_126 = _resample_sequence(seq_126, target_frames)
     arr_255 = _resample_sequence(seq_255, target_frames)
 
@@ -252,7 +264,10 @@ def extract_clip_with_meta(
 def extract_clip(
     video_path: Union[str, Path],
     target_frames: int = 30,
+    trim_idle: bool = True,
 ) -> Tuple[np.ndarray, np.ndarray, float]:
     """Contract wrapper returning (arr_126, arr_255, valid_ratio) for a video clip."""
-    arr_126, arr_255, valid_ratio, _ = extract_clip_with_meta(video_path, target_frames=target_frames)
+    arr_126, arr_255, valid_ratio, _ = extract_clip_with_meta(
+        video_path, target_frames=target_frames, trim_idle=trim_idle
+    )
     return arr_126, arr_255, valid_ratio

@@ -1,0 +1,52 @@
+{
+  "benchmark_file": "configs/grammar_test_phrases.json",
+  "vocab_size": 50,
+  "num_phrases_per_direction": 60,
+  "wh_neg_prd_unit_checks_passed": true,
+  "asl_to_isl": {
+    "num_phrases": 60,
+    "baseline": {
+      "exact_match_count": 5,
+      "exact_match_pct": 8.33,
+      "bleu": 27.13
+    },
+    "reordered": {
+      "exact_match_count": 60,
+      "exact_match_pct": 100.0,
+      "bleu": 100.0
+    },
+    "delta": {
+      "exact_match_pct": 91.67,
+      "bleu": 72.87
+    },
+    "avg_latency_ms": 0.0187,
+    "mismatches": []
+  },
+  "isl_to_asl": {
+    "num_phrases": 60,
+    "baseline": {
+      "exact_match_count": 5,
+      "exact_match_pct": 8.33,
+      "bleu": 27.13
+    },
+    "reordered": {
+      "exact_match_count": 60,
+      "exact_match_pct": 100.0,
+      "bleu": 100.0
+    },
+    "delta": {
+      "exact_match_pct": 91.67,
+      "bleu": 72.87
+    },
+    "avg_latency_ms": 0.0245,
+    "mismatches": []
+  },
+  "macro_average": {
+    "baseline_exact_match_pct": 8.33,
+    "reordered_exact_match_pct": 100.0,
+    "exact_match_gain_pct": 91.67,
+    "baseline_bleu": 27.13,
+    "reordered_bleu": 100.0,
+    "bleu_gain": 72.87
+  }
+}

@@ -1,0 +1,15 @@
+.venv/
+__pycache__/
+*.pyc
+data/raw_isl/
+data/raw_asl/
+data/processed_hands/
+data/processed_full/
+data/canonical_poses/
+checkpoints/
+*.mp4
+*.avi
+*.mov
+*.zip
+*.pt
+*.npy

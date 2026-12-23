@@ -1,0 +1,787 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bilateral Sign Language Translation: State of Research, Benchmarks &amp; Novelty Blueprint (2026 — Updated Proposal)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;0,700;1,400&display=swap" rel="stylesheet">
+<style>
+/* Utilitarian + Technical Proposal Blueprint · full-width headline + 3-metric inline spec strip hero · gap audit -> effectiveness & hardware reality -> proposed 5-module architecture -> head-to-head stats -> evaluation & ablations -> 48-hour build roadmap -> sources · IBM Plex Sans + IBM Plex Mono · cool architectural grey #F4F6F8 + crisp white band + emerald & deep indigo accents · 0px radius · inline SVG architecture flow + feasibility comparison chart */
+
+:root {
+  --paper: #F4F6F8;
+  --band: #FFFFFF;
+  --ink: #0F172A;
+  --ink2: #334155;
+  --mute: #475569;
+  --hair: #CBD5E1;
+  --hair-soft: #DCE3EC;
+  --accent: #047857;
+  --accent-text: #064E3B;
+  --accent-2: #3730A3;
+  --accent-2-text: #312E81;
+  --warn-text: #991B1B;
+  --pad-x: clamp(24px, 9.5vw, 112px);
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+
+html {
+  background: var(--paper);
+  color: var(--ink);
+  font-family: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+  font-size: 16px;
+  line-height: 1.65;
+  -webkit-font-smoothing: antialiased;
+}
+
+body {
+  margin: 0;
+  padding: 56px var(--pad-x) 88px;
+  background: var(--paper);
+}
+
+main { width: 100%; }
+
+/* Typography */
+h1, h2, h3 {
+  font-family: 'IBM Plex Sans', sans-serif;
+  color: var(--ink);
+  margin: 0;
+  text-wrap: pretty;
+}
+
+h1 {
+  font-size: clamp(34px, 4.1vw, 50px);
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: -0.025em;
+  max-width: 26ch;
+}
+
+h2 {
+  font-size: clamp(23px, 2.4vw, 30px);
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  margin-bottom: 16px;
+}
+
+h3 {
+  font-size: 17.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  margin-bottom: 8px;
+}
+
+p {
+  margin: 0 0 16px;
+  color: var(--ink2);
+  max-width: 68ch;
+}
+
+p:last-child { margin-bottom: 0; }
+
+a {
+  color: var(--accent-2-text);
+  text-decoration: underline;
+  text-decoration-color: rgba(49, 46, 129, 0.35);
+  text-underline-offset: 3px;
+}
+
+a:hover { text-decoration-color: var(--accent-2-text); }
+
+strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.mono {
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 0.875em;
+  color: var(--ink);
+}
+
+/* Hero (distinct full-width + 3-metric inline spec strip) */
+.hero {
+  padding-bottom: 36px;
+  border-bottom: 2px solid var(--ink);
+}
+
+.hero-deck {
+  margin-top: 16px;
+  font-size: 17px;
+  line-height: 1.6;
+  color: var(--ink2);
+  max-width: 72ch;
+}
+
+.spec-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 28px;
+  margin-top: 32px;
+  padding-top: 22px;
+  border-top: 1px solid var(--hair);
+}
+
+.spec-val {
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: clamp(28px, 3vw, 36px);
+  font-weight: 500;
+  line-height: 1.1;
+  color: var(--accent-text);
+  white-space: nowrap;
+}
+
+.spec-desc {
+  margin-top: 8px;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--mute);
+  max-width: 30ch;
+}
+
+/* Sections */
+.sec-s {
+  margin-top: 64px;
+  padding-top: 28px;
+  border-top: 1px solid var(--hair);
+}
+
+.split {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 24px;
+  align-items: start;
+}
+
+.split-left { grid-column: 1 / 5; }
+.split-right { grid-column: 5 / 13; }
+
+.cols-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 32px;
+  margin-top: 24px;
+}
+
+.cols-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 28px;
+  margin-top: 24px;
+}
+
+.col-item {
+  padding-top: 14px;
+  border-top: 1px solid var(--hair);
+}
+
+.col-item p {
+  font-size: 15px;
+  margin-bottom: 10px;
+}
+
+/* Full-bleed band (1 max: crisp white showcase band for Proposed Architecture) */
+.full-band {
+  margin-top: 64px;
+  margin-inline: calc(-1 * var(--pad-x));
+  padding: 52px var(--pad-x);
+  background: var(--band);
+  border-top: 1px solid var(--hair);
+  border-bottom: 1px solid var(--hair);
+}
+
+/* Open tables */
+.table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  margin-top: 24px;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+  line-height: 1.5;
+  text-align: left;
+}
+
+thead th {
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink);
+  padding: 10px 12px 10px 0;
+  border-bottom: 2px solid var(--ink);
+  vertical-align: bottom;
+}
+
+tbody td {
+  padding: 12px 12px 12px 0;
+  border-bottom: 1px solid var(--hair-soft);
+  color: var(--ink2);
+  vertical-align: top;
+}
+
+tbody tr:last-child td {
+  border-bottom: 1px solid var(--hair);
+}
+
+td.num {
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 13px;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+td.good {
+  color: var(--accent-text);
+  font-weight: 600;
+}
+
+td.warn {
+  color: var(--warn-text);
+  font-weight: 600;
+}
+
+/* Figures & SVGs */
+figure {
+  margin: 32px 0 0;
+  padding: 0;
+  width: 100%;
+}
+
+.fig-title {
+  font-family: 'IBM Plex Sans', sans-serif;
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.3;
+  color: var(--ink);
+  margin-bottom: 14px;
+  max-width: 64ch;
+}
+
+figcaption {
+  margin-top: 10px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--mute);
+  max-width: 78ch;
+}
+
+svg.viz {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+svg.viz .bar-row, svg.viz .node-box {
+  transition: opacity 0.15s ease;
+}
+
+svg.viz:hover .bar-row { opacity: 0.4; }
+svg.viz .bar-row:hover { opacity: 1; }
+svg.viz .node-box:hover rect { stroke-width: 2.2; }
+
+/* Ordered list (no flex/grid on li) */
+ol.steps {
+  list-style: none;
+  counter-reset: step;
+  margin: 24px 0 0;
+  padding: 0;
+}
+
+ol.steps li {
+  counter-increment: step;
+  position: relative;
+  padding: 16px 0 16px 46px;
+  border-top: 1px solid var(--hair);
+  max-width: 74ch;
+}
+
+ol.steps li:last-child { border-bottom: 1px solid var(--hair); }
+
+ol.steps li::before {
+  content: counter(step, decimal-leading-zero);
+  position: absolute;
+  left: 0;
+  top: 16px;
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--accent-text);
+}
+
+ol.steps li p {
+  font-size: 15px;
+  margin-bottom: 0;
+}
+
+/* Pull quote */
+blockquote.pull {
+  margin: 44px 0 0;
+  padding: 18px 0 18px 26px;
+  border-left: 3px solid var(--accent);
+  max-width: 62ch;
+}
+
+blockquote.pull p {
+  font-size: clamp(20px, 2.2vw, 25px);
+  font-weight: 500;
+  line-height: 1.38;
+  color: var(--ink);
+  margin-bottom: 8px;
+}
+
+blockquote.pull footer {
+  font-size: 14px;
+  color: var(--mute);
+}
+
+/* Sources */
+ol.sources {
+  margin: 18px 0 0;
+  padding-left: 22px;
+  columns: 2;
+  column-gap: 36px;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--ink2);
+}
+
+ol.sources li {
+  margin-bottom: 8px;
+  break-inside: avoid;
+}
+
+@media screen and (max-width: 900px) {
+  .split, .spec-strip, .cols-2, .cols-3 {
+    grid-template-columns: 1fr;
+  }
+  .split-left, .split-right { grid-column: 1 / -1; }
+  ol.sources { columns: 1; }
+}
+
+@media print {
+  @page { size: A4; margin: 12mm 8mm; background: var(--paper, #fff); }
+  :root { --pad-x: 4mm; }
+  html, body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  body { margin: 0 !important; padding: 0 var(--pad-x) !important; }
+  *:not(.img-wrap) { overflow: visible !important; }
+  * { white-space: normal !important; }
+  section, .sec, .sec-s { margin-top: 32px !important; }
+  table { display: table !important; width: 100% !important; max-width: 100% !important; table-layout: auto !important; border-collapse: collapse; font-size: 12px; }
+  thead { display: table-header-group; }
+  tfoot { display: table-row-group; }
+  th, td { overflow-wrap: break-word; padding: 6px 8px !important; }
+  img, svg { max-width: 100% !important; max-height: 185mm; height: auto; }
+  pre, code { white-space: pre-wrap !important; overflow-wrap: break-word; }
+  tr, li, dt, dd, img, svg, figure, blockquote, pre, article, section > div > div, section > div:has(> h2:last-child, > h3:last-child) { break-inside: avoid; }
+  .spec-strip, .cols-2, .cols-3, .full-band { break-inside: avoid; }
+  h1, h2, h3, h4, h5, h6, dt, :first-child:has(+ h2, + h3, + h4) { break-after: avoid; break-inside: avoid; }
+  p { orphans: 3; widows: 3; }
+  main > :last-child, section:last-child, ol:last-child, ul:last-child, li:last-child { margin-bottom: 0 !important; }
+}
+</style>
+</head>
+<body>
+<main>
+
+  <header class="hero">
+    <h1>Bilateral Sign Language Translation: State of Research, Benchmarks &amp; Novelty Blueprint (2026)</h1>
+    <p class="hero-deck">Updated engineering and research blueprint synthesizing what exists in peer-reviewed literature as of December 2026, why open-domain and alphabet-only approaches fail, and our proposed <strong>Pose-Based Bidirectional ASL&harr;ISL Word &amp; Short-Phrase Framework</strong> engineered for an 8 GB RTX 4070 laptop and a 48-hour research sprint.</p>
+    <div class="spec-strip">
+      <div>
+        <div class="spec-val">30&ndash;50 Signs</div>
+        <div class="spec-desc">Overlapping everyday dynamic words across INCLUDE-50 (ISL) and WLASL / ASL Citizen (ASL) for full-word &amp; 2&ndash;4 word phrase translation.</div>
+      </div>
+      <div>
+        <div class="spec-val">5&ndash;10 min</div>
+        <div class="spec-desc">Training time per PyTorch Bi-LSTM pose recognizer on an 8 GB RTX 4070 once videos are extracted to MediaPipe <span class="mono">.npy</span> landmarks.</div>
+      </div>
+      <div>
+        <div class="spec-val">30+ FPS</div>
+        <div class="spec-desc">Real-time webcam inference and cubic-spline pose-stitched target skeleton output with zero raw-video diffusion overhead.</div>
+      </div>
+    </div>
+  </header>
+
+  <!-- SECTION 1: WHAT IS THERE VS WHAT ISN'T -->
+  <section class="sec-s">
+    <div class="split">
+      <div class="split-left">
+        <h2>What Exists Today vs. What Is Still Missing</h2>
+      </div>
+      <div class="split-right">
+        <p>Across IEEE Xplore, ACM Digital Library, Springer, ACL Anthology (WSLP 2025/2026, NAACL 2025), and CVPR/ICLR, sign language translation splits sharply into two extremes: <strong>narrow alphabet demos</strong> that cannot express real sentences, and <strong>massive multi-GPU open-domain models</strong> that still score in single-digit BLEU-4 on continuous Indian Sign Language (ISL) and British Sign Language (BSL).</p>
+        <p>Between those two extremes sits a completely open, high-value middle ground: a <strong>reproducible, low-compute, true bidirectional ASL&harr;ISL word-and-short-phrase system</strong> that handles real dynamic signs, cross-lingual grammar reordering (SVO&harr;SOV), and smooth live motion transitions without needing 100,000 parallel videos or datacenter GPUs.</p>
+      </div>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Capability / Axis</th>
+            <th>What Exists Today (Dec 2026)</th>
+            <th>What Does NOT Exist Yet</th>
+            <th>Effectiveness &amp; Bottleneck</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>ASL &harr; ISL Translation</strong></td>
+            <td><a href="https://www.researchgate.net/publication/394336016_Enhanced_Sign_Language_Translation_between_American_Sign_Language_and_Indian_Sign_Language_Using_LLMs" target="_blank" rel="noopener noreferrer">Kumar et al. (IEEE Access 2025)</a>: static A&ndash;Z letters only, one-way ASL&rarr;ISL (~1 sign/sec).</td>
+            <td class="good">Zero peer-reviewed bidirectional dynamic word or sentence ASL&harr;ISL systems.</td>
+            <td>Alphabet-only cannot handle dynamic words, ISL SOV grammar, or facial markers.</td>
+          </tr>
+          <tr>
+            <td><strong>Direct Continuous S2S</strong></td>
+            <td><a href="https://arxiv.org/abs/2605.20588" target="_blank" rel="noopener noreferrer">Wu et al. (2026)</a> &amp; <a href="https://arxiv.org/html/2609.35608v1" target="_blank" rel="noopener noreferrer">arXiv:2609.35608</a> on ASL&harr;CSL&harr;DGS via 112k synthetic pairs.</td>
+            <td class="good">Not yet adapted to ASL&harr;ISL or ISL&harr;BSL; requires heavy multi-GPU training.</td>
+            <td>2.3&times;&ndash;2.6&times; faster than cascades, but 7.4&ndash;10.4 BLEU and 1.15&ndash;3.71s lag.</td>
+          </tr>
+          <tr>
+            <td><strong>Continuous ISL / BSL SLT</strong></td>
+            <td><a href="https://aclanthology.org/2025.wslp-main.7.pdf" target="_blank" rel="noopener noreferrer">SpaMo-OF (8.58 BLEU-4)</a>, <a href="https://aclanthology.org/events/wslp-2026/" target="_blank" rel="noopener noreferrer">ISLiM (5.85, 384ms CPU)</a> on iSign; Context-SLT (2.88) on BOBSL.</td>
+            <td>Usable open-domain continuous ISL/BSL accuracy (WSLP 2026 blind test BLEU &approx; 0).</td>
+            <td class="warn">Open-domain continuous models output near-blank/fluent-hallucinated text on unseen signers.</td>
+          </tr>
+          <tr>
+            <td><strong>Isolated Word Datasets</strong></td>
+            <td><a href="https://github.com/AI4Bharat/INCLUDE" target="_blank" rel="noopener noreferrer">INCLUDE-50</a> (ISL), <a href="https://arxiv.org/html/2612.32802" target="_blank" rel="noopener noreferrer">ISL-Connect</a> (Dec 2026, 90.5% Top-1), WLASL &amp; <a href="https://www.microsoft.com/en-us/research/project/asl-citizen/dataset-description/" target="_blank" rel="noopener noreferrer">ASL Citizen</a>.</td>
+            <td class="good">No curated parallel ASL&ndash;ISL word-bridge + SVO&harr;SOV phrase benchmark.</td>
+            <td class="good">High proven accuracy (85&ndash;91% Top-1) on lightweight pose models.</td>
+          </tr>
+          <tr>
+            <td><strong>Commercial Live Products</strong></td>
+            <td>Signapse (Text&rarr;BSL/ASL video), Sign-Speak (ASL&harr;English API), Hand Talk (web avatar), Google SignGemma (unreleased).</td>
+            <td class="good">Zero commercial camera-to-camera Sign-to-Sign products for Deaf-to-Deaf calls.</td>
+            <td>Unidirectional or ASL-only; zero ISL&harr;ASL support.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- SECTION 2: PROPOSED 5-MODULE SYSTEM (FULL-BLEED WHITE BAND) -->
+  <section class="full-band">
+    <h2>Our Proposed System: Pose-Based Bidirectional ASL&harr;ISL Word &amp; Short-Phrase Framework</h2>
+    <p>Instead of repeating static A&ndash;Z letter classifiers or attempting an intractable 40,000-word continuous video model on an 8 GB laptop GPU, our proposal targets the exact high-signal middle ground: <strong>true bidirectional translation of 30&ndash;50 overlapping dynamic words and 2&ndash;4 word grammatical phrases between ASL and ISL</strong>, running entirely in lightweight 3D/2D pose space.</p>
+
+    <figure>
+      <div class="fig-title">Five lightweight modules achieve real-time bidirectional ASL&harr;ISL translation on a single RTX 4070 laptop</div>
+      <svg class="viz" viewBox="0 0 700 285" role="img" aria-label="Five-module architecture diagram for Pose-Based Bidirectional ASL to ISL Word and Short-Phrase Translation">
+        <defs>
+          <marker id="arr-em" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#047857"/>
+          </marker>
+          <marker id="arr-in" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#3730A3"/>
+          </marker>
+        </defs>
+
+        <!-- Main horizontal pipeline (y=48..120) -->
+        <g class="node-box">
+          <title>Module 1: Live Webcam or Dataset Video Input (ASL or ISL)</title>
+          <rect x="8" y="48" width="108" height="72" rx="4" fill="#F4F6F8" stroke="#0F172A" stroke-width="1.5"/>
+          <text x="62" y="79" text-anchor="middle" font-family="IBM Plex Sans, sans-serif" font-size="13.5" font-weight="600" fill="#0F172A">1. Input Feed</text>
+          <text x="62" y="99" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="11.5" fill="#475569">ASL / ISL Cam</text>
+        </g>
+        <line x1="116" y1="84" x2="140" y2="84" stroke="#047857" stroke-width="1.8" marker-end="url(#arr-em)"/>
+
+        <g class="node-box">
+          <title>Module 2: MediaPipe Holistic extracts upper body, 2 hands, and facial NMM landmarks into compact .npy tensors</title>
+          <rect x="144" y="48" width="122" height="72" rx="4" fill="#F4F6F8" stroke="#047857" stroke-width="1.6"/>
+          <text x="205" y="79" text-anchor="middle" font-family="IBM Plex Sans, sans-serif" font-size="13.5" font-weight="600" fill="#0F172A">2. MediaPipe</text>
+          <text x="205" y="99" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="11.5" fill="#064E3B">Pose + Face .npy</text>
+        </g>
+        <line x1="266" y1="84" x2="290" y2="84" stroke="#047857" stroke-width="1.8" marker-end="url(#arr-em)"/>
+
+        <g class="node-box">
+          <title>Module 3: Dual PyTorch 2-layer Bi-LSTM recognizers (ASL &amp; ISL) outputting shared Concept IDs (30-50 words)</title>
+          <rect x="294" y="48" width="122" height="72" rx="4" fill="#ECFDF5" stroke="#047857" stroke-width="2"/>
+          <text x="355" y="79" text-anchor="middle" font-family="IBM Plex Sans, sans-serif" font-size="13.5" font-weight="700" fill="#064E3B">3. Bi-LSTM</text>
+          <text x="355" y="99" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="11.5" fill="#064E3B">Concept IDs</text>
+        </g>
+        <line x1="416" y1="84" x2="440" y2="84" stroke="#3730A3" stroke-width="1.8" marker-end="url(#arr-in)"/>
+
+        <g class="node-box">
+          <title>Module 4: Cross-lingual SVO to SOV and clause-final WH-word syntactic reordering</title>
+          <rect x="444" y="48" width="118" height="72" rx="4" fill="#EEF2FF" stroke="#3730A3" stroke-width="2"/>
+          <text x="503" y="79" text-anchor="middle" font-family="IBM Plex Sans, sans-serif" font-size="13.5" font-weight="700" fill="#312E81">4. Grammar</text>
+          <text x="503" y="99" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="11.5" fill="#312E81">SVO &harr; SOV</text>
+        </g>
+        <line x1="562" y1="84" x2="586" y2="84" stroke="#047857" stroke-width="1.8" marker-end="url(#arr-em)"/>
+
+        <g class="node-box">
+          <title>Module 5: Cubic-spline keypoint interpolation stitches canonical target sign poses at 30+ FPS</title>
+          <rect x="590" y="48" width="102" height="72" rx="4" fill="#F4F6F8" stroke="#047857" stroke-width="1.8"/>
+          <text x="641" y="79" text-anchor="middle" font-family="IBM Plex Sans, sans-serif" font-size="13.5" font-weight="600" fill="#0F172A">5. Stitcher</text>
+          <text x="641" y="99" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="11.5" fill="#064E3B">30+ FPS Out</text>
+        </g>
+
+        <!-- Example Phrase Transformation Strip underneath -->
+        <line x1="8" y1="154" x2="692" y2="154" stroke="#CBD5E1" stroke-width="1"/>
+        <text x="12" y="182" font-family="IBM Plex Sans, sans-serif" font-size="14" font-weight="600" fill="#0F172A">Live Bidirectional Example:</text>
+
+        <text x="12" y="210" font-family="IBM Plex Mono, monospace" font-size="13" fill="#064E3B">ASL In:  [I] &rarr; [WANT] &rarr; [WATER]</text>
+        <text x="355" y="210" font-family="IBM Plex Mono, monospace" font-size="13" fill="#312E81">SVO &rarr; SOV Reorder</text>
+        <text x="505" y="210" font-family="IBM Plex Mono, monospace" font-size="13" fill="#064E3B">ISL Out: [I] &rarr; [WATER] &rarr; [WANT]</text>
+
+        <text x="12" y="238" font-family="IBM Plex Mono, monospace" font-size="13" fill="#064E3B">ISL In:  [YOUR] &rarr; [NAME] &rarr; [WHAT]</text>
+        <text x="355" y="238" font-family="IBM Plex Mono, monospace" font-size="13" fill="#312E81">WH-Final &rarr; Fronted</text>
+        <text x="505" y="238" font-family="IBM Plex Mono, monospace" font-size="13" fill="#064E3B">ASL Out: [WHAT] &rarr; [YOUR] &rarr; [NAME]</text>
+
+        <text x="350" y="272" text-anchor="middle" font-family="IBM Plex Sans, sans-serif" font-size="13" fill="#475569">Spline interpolation over 5&ndash;8 transition frames eliminates choppy cuts between consecutive target signs</text>
+      </svg>
+      <figcaption>End-to-end architecture requiring zero raw-video neural training, zero parallel ASL&ndash;ISL video filming, and under 2 GB VRAM at live inference.</figcaption>
+    </figure>
+
+    <div class="cols-3" style="margin-top: 32px;">
+      <div class="col-item">
+        <h3>Why Pose Space Beats Raw Video</h3>
+        <p>Raw video CNNs (I3D/VideoMAE) demand 24&ndash;80 GB VRAM and overfit to clothing and backgrounds. MediaPipe landmarks shrink a 1080p clip by <strong>&gt;99%</strong> into clean coordinates, letting a PyTorch Bi-LSTM train in minutes on an RTX 4070 while staying invariant to lighting and background clutter.</p>
+      </div>
+      <div class="col-item">
+        <h3>Why Grammar Reordering Matters</h3>
+        <p>ASL uses SVO/topic-comment order while ISL uses SOV and places WH-question words at the end of a clause. Adding an explicit <strong>SVO&harr;SOV reordering layer</strong> over recognized Concept IDs proves linguistic fidelity rather than naive word-for-word lookup.</p>
+      </div>
+      <div class="col-item">
+        <h3>Why Spline Pose Stitching Works</h3>
+        <p>Pixel-space diffusion takes seconds per frame and suffers <em>Conditional Collapse</em> on sparse corpora. Interpolating between canonical target skeleton clips over 5&ndash;8 transition frames creates smooth, anatomically valid co-articulation at <strong>30+ FPS</strong> on a laptop CPU/GPU.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- SECTION 3: HEAD-TO-HEAD COMPARISON & RELATIVE STATS -->
+  <section class="sec-s">
+    <h2>How Our Proposed Approach Compares Against Prior Work</h2>
+    <p>Evaluating efficiency honestly requires separating <strong>verified literature benchmarks</strong> from our <strong>scoped prototype targets</strong>. Compared to Kumar et al. (IEEE Access 2025), our framework upgrades from one-way static alphabets to true bidirectional dynamic words and grammatical phrases. Compared to open-domain continuous S2S systems (Wu et al. 2026 / iSign), it trades open-ended 40k vocabulary for <strong>100&times; lower compute, 48-hour feasibility, and usable real-world output</strong>.</p>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Dimension</th>
+            <th>Kumar et al. (IEEE Access 2025)</th>
+            <th>Open-Domain S2S (Wu et al. 2026 / iSign)</th>
+            <th>Our Proposed Framework (2026)</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Directionality</strong></td>
+            <td class="warn">One-way (ASL &rarr; ISL)</td>
+            <td>Bidirectional (ASL&harr;CSL&harr;DGS only)</td>
+            <td class="good">True Bidirectional (ASL &harr; ISL)</td>
+          </tr>
+          <tr>
+            <td><strong>Linguistic Granularity</strong></td>
+            <td class="warn">Static A&ndash;Z alphabet only</td>
+            <td>Open-domain continuous sentences</td>
+            <td class="good">30&ndash;50 dynamic words + 2&ndash;4 word phrases</td>
+          </tr>
+          <tr>
+            <td><strong>Grammar Handling</strong></td>
+            <td>None (letter-by-letter + LLM spellcheck)</td>
+            <td>Implicit via 112k synthetic pairs</td>
+            <td class="good">Explicit SVO &harr; SOV + WH-final reordering</td>
+          </tr>
+          <tr>
+            <td><strong>GPU &amp; Training Time</strong></td>
+            <td>Mid-range GPU (custom silhouette dataset)</td>
+            <td class="warn">Multi-GPU A100/H100 (days/weeks)</td>
+            <td class="good">1&times; Laptop RTX 4070 (~5&ndash;10 min/model)</td>
+          </tr>
+          <tr>
+            <td><strong>Accuracy / Output Quality</strong></td>
+            <td class="num">93.0% (static A&ndash;Z only)</td>
+            <td class="num">3.6&ndash;10.4 BLEU-4 (noisy/garbled)</td>
+            <td class="num good">80&ndash;92% est. Top-1 (clean 3D pose)</td>
+          </tr>
+          <tr>
+            <td><strong>Live Throughput</strong></td>
+            <td class="num">~1 gesture/sec</td>
+            <td class="num">1.15&ndash;3.71s lag (wait-k)</td>
+            <td class="num good">30+ FPS live pose stitching (&lt;150ms)</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <figure>
+      <div class="fig-title">Scoped pose-based isolated recognition hits 86&ndash;91% accuracy in literature, whereas open-domain ISL stays below 9 BLEU-4</div>
+      <svg class="viz" viewBox="0 0 700 320" role="img" aria-label="Horizontal bar chart comparing verified accuracy on isolated pose benchmarks versus open-domain continuous ISL">
+        <!-- X scale: 0..100% mapped to x=255..625 (width 370 => 3.7 px per unit) -->
+        <line x1="255" y1="28" x2="255" y2="264" stroke="#0F172A" stroke-width="1.2"/>
+        <line x1="347.5" y1="28" x2="347.5" y2="264" stroke="#DCE3EC" stroke-width="1"/>
+        <line x1="440" y1="28" x2="440" y2="264" stroke="#DCE3EC" stroke-width="1"/>
+        <line x1="532.5" y1="28" x2="532.5" y2="264" stroke="#DCE3EC" stroke-width="1"/>
+        <line x1="625" y1="28" x2="625" y2="264" stroke="#DCE3EC" stroke-width="1"/>
+
+        <!-- X ticks -->
+        <text x="255" y="286" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="13" fill="#475569">0</text>
+        <text x="347.5" y="286" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="13" fill="#475569">25</text>
+        <text x="440" y="286" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="13" fill="#475569">50</text>
+        <text x="532.5" y="286" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="13" fill="#475569">75</text>
+        <text x="625" y="286" text-anchor="middle" font-family="IBM Plex Mono, monospace" font-size="13" fill="#475569">100</text>
+        <text x="440" y="310" text-anchor="middle" font-family="IBM Plex Sans, sans-serif" font-size="13" fill="#475569">Reported score (Top-1 % for isolated word models; BLEU-4 for continuous SLT)</text>
+
+        <!-- Bar 1: ISL-Connect PopSign pose (Dec 2026) 90.53% -> w=335.0 -->
+        <g class="bar-row">
+          <title>ISL-Connect (Dec 2026, PopSign v1.0 pose model, 489 ISL classes): 90.53% Top-1 Accuracy</title>
+          <text x="245" y="58" text-anchor="end" font-family="IBM Plex Sans, sans-serif" font-size="13.5" font-weight="600" fill="#064E3B">ISL-Connect Pose (Top-1 %)</text>
+          <rect x="255" y="40" width="335.0" height="28" rx="2" fill="#047857"/>
+          <text x="598" y="59" font-family="IBM Plex Mono, monospace" font-size="13.5" font-weight="500" fill="#064E3B">90.5%</text>
+        </g>
+
+        <!-- Bar 2: Our Target Band (30-50 overlap words) ~86% midpoint (range 80-92%) -> w=318.2 -->
+        <g class="bar-row">
+          <title>Our Proposed 30-50 Word Bi-LSTM Pose Recognizer (Estimated target range: 80-92% Top-1)</title>
+          <text x="245" y="106" text-anchor="end" font-family="IBM Plex Sans, sans-serif" font-size="13.5" font-weight="600" fill="#312E81">Our Target (30&ndash;50 Words)</text>
+          <rect x="255" y="88" width="296.0" height="28" rx="2" fill="#3730A3" opacity="0.22"/>
+          <rect x="255" y="88" width="340.4" height="28" rx="2" fill="none" stroke="#3730A3" stroke-width="1.6" stroke-dasharray="4 3"/>
+          <text x="603" y="107" font-family="IBM Plex Mono, monospace" font-size="13.5" font-weight="500" fill="#312E81">80&ndash;92%</text>
+        </g>
+
+        <!-- Bar 3: SpaMo-OF Open-Domain ISL (WSLP 2025) 8.58 BLEU-4 -> w=31.7 -->
+        <g class="bar-row">
+          <title>SpaMo-OF (WSLP 2025, iSign open-domain continuous ISL): 8.58 BLEU-4</title>
+          <text x="245" y="158" text-anchor="end" font-family="IBM Plex Sans, sans-serif" font-size="13.5" fill="#334155">SpaMo-OF iSign (BLEU-4)</text>
+          <rect x="255" y="140" width="31.7" height="28" rx="2" fill="#94A3B8"/>
+          <text x="295" y="159" font-family="IBM Plex Mono, monospace" font-size="13.5" fill="#0F172A">8.58</text>
+        </g>
+
+        <!-- Bar 4: ISLiM Pose Open-Domain ISL (WSLP 2026) 5.85 BLEU-4 -> w=21.6 -->
+        <g class="bar-row">
+          <title>ISLiM (WSLP 2026, iSign pose-only continuous ISL): 5.85 BLEU-4</title>
+          <text x="245" y="206" text-anchor="end" font-family="IBM Plex Sans, sans-serif" font-size="13.5" fill="#334155">ISLiM iSign Pose (BLEU-4)</text>
+          <rect x="255" y="188" width="21.6" height="28" rx="2" fill="#94A3B8"/>
+          <text x="285" y="207" font-family="IBM Plex Mono, monospace" font-size="13.5" fill="#0F172A">5.85</text>
+        </g>
+
+        <!-- Bar 5: ASL->ISL Transfer (WSLP 2026) 3.61 BLEU-4 -> w=13.4 -->
+        <g class="bar-row">
+          <title>Elaswad &amp; Saqr (WSLP 2026, ASL-to-ISL transfer on iSign): 3.61 BLEU-4</title>
+          <text x="245" y="254" text-anchor="end" font-family="IBM Plex Sans, sans-serif" font-size="13.5" fill="#334155">ASL&rarr;ISL Transfer (BLEU-4)</text>
+          <rect x="255" y="236" width="13.4" height="28" rx="2" fill="#94A3B8"/>
+          <text x="277" y="255" font-family="IBM Plex Mono, monospace" font-size="13.5" fill="#0F172A">3.61</text>
+        </g>
+      </svg>
+      <figcaption>Verified literature baselines vs. estimated target band for our 30&ndash;50 word scoped pose recognizer. Isolated word recognition and open-domain BLEU-4 measure different tasks, illustrating why scoping to overlapping dynamic words produces verifiable output in 48 hours. Sources: arXiv:2612.32802, WSLP 2025/2026.</figcaption>
+    </figure>
+  </section>
+
+  <!-- SECTION 4: EMPIRICAL EVALUATION & ABLATION DESIGN -->
+  <section class="sec-s">
+    <h2>Four Quantitative Experiments That Make the Paper Publishable</h2>
+    <p>To ensure the final paper is well-received by reviewers and genuinely useful to future researchers—rather than reading like an untested hackathon demo—every module is paired with a fast, reproducible experiment runnable on the RTX 4070:</p>
+
+    <ol class="steps">
+      <li>
+        <h3>Bidirectional Word Recognition &amp; Confusion Analysis (ASL &amp; ISL)</h3>
+        <p>Evaluate both Bi-LSTM models on held-out test splits using <strong>Top-1 Accuracy, Top-5 Accuracy, and Macro-F1</strong>. Plot confusion matrices to expose exactly which two-handed ISL signs fail under self-occlusion compared to one-handed ASL signs.</p>
+      </li>
+      <li>
+        <h3>Hands-Only vs. Hands + Upper Body + Face Ablation Study</h3>
+        <p>Retrain the exact same architecture twice—first with 126 hand coordinates only, then adding upper-body and key facial landmarks. This 15-minute experiment directly validates <a href="https://aclanthology.org/2026.wslp-1.22/" target="_blank" rel="noopener noreferrer">Elaswad &amp; Saqr (WSLP 2026)</a> by quantifying how much body/non-manual context lifts ISL accuracy over ASL.</p>
+      </li>
+      <li>
+        <h3>Cross-Lingual SVO&harr;SOV Grammar Reordering Benchmark</h3>
+        <p>Curate a reproducible test set of <strong>50&ndash;100 everyday 2&ndash;5 word bilingual ASL&harr;ISL gloss phrases</strong> (statements, negations, and WH-questions). Report <strong>Exact-Match Accuracy and BLEU</strong> before vs. after syntactic reordering.</p>
+      </li>
+      <li>
+        <h3>Live Latency, FPS &amp; Motion Smoothness (Jerk) Benchmark</h3>
+        <p>Measure end-to-end webcam-to-avatar latency (ms) and throughput (FPS) on the RTX 4070, and quantify <strong>Mean Joint Jerk / Velocity Discontinuity</strong> comparing raw concatenated sign clips against cubic-spline pose stitching.</p>
+      </li>
+    </ol>
+  </section>
+
+  <!-- SECTION 5: 48-HOUR EXECUTION PLAN -->
+  <section class="sec-s">
+    <h2>Exact 48-Hour Execution &amp; Validation Schedule</h2>
+    <p>Every task below uses pre-installed Python ML tooling (MediaPipe, PyTorch, NumPy, SciPy, OpenCV) and open datasets with zero custom filming required.</p>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Window</th>
+            <th>Milestone</th>
+            <th>Concrete Outputs</th>
+            <th>Verification Gate</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td class="num">Hrs 0&ndash;5</td>
+            <td><strong>Dataset Curation &amp; Overlap Mapping</strong></td>
+            <td>Download INCLUDE-50 (ISL) + matching 30&ndash;50 classes from WLASL / ASL Citizen; build unified <span class="mono">concept_map.json</span>.</td>
+            <td>Every Concept ID has &ge;10 clean clips in both ASL &amp; ISL.</td>
+          </tr>
+          <tr>
+            <td class="num">Hrs 5&ndash;10</td>
+            <td><strong>MediaPipe Pose Extraction</strong></td>
+            <td>Batch-extract fixed-length (e.g., 30-frame) <span class="mono">.npy</span> arrays (hands-only + full upper-body/face) with zero-padding/resampling.</td>
+            <td>&gt;95% clips extracted with valid non-zero hand detections.</td>
+          </tr>
+          <tr>
+            <td class="num">Hrs 10&ndash;16</td>
+            <td><strong>Dual Bi-LSTM Training &amp; Ablation</strong></td>
+            <td>Train ASL &amp; ISL recognizers on RTX 4070 (~5&ndash;10 min each); run Hands-Only vs. Full-Body ablation; save checkpoints &amp; confusion matrices.</td>
+            <td>Test Top-1 &ge;80% on both languages; ablation delta logged.</td>
+          </tr>
+          <tr>
+            <td class="num">Hrs 16&ndash;24</td>
+            <td><strong>SVO&harr;SOV Reorderer &amp; Pose Stitcher</strong></td>
+            <td>Implement grammar reordering rules/prompt + cubic-spline 6-frame pose blender; build live split-screen OpenCV/web demo.</td>
+            <td>50-phrase grammar test scored; smoothness jerk reduction verified.</td>
+          </tr>
+          <tr>
+            <td class="num">Hrs 24&ndash;34</td>
+            <td><strong>Live Benchmarking &amp; Failure Audit</strong></td>
+            <td>Record RTX 4070 latency (ms), FPS, and qualitative failure cases (hand occlusion, unseen signers, lighting).</td>
+            <td>All 4 result tables &amp; figures finalized with real numbers.</td>
+          </tr>
+          <tr>
+            <td class="num">Hrs 34&ndash;48</td>
+            <td><strong>Paper Drafting &amp; Polishing</strong></td>
+            <td>Write IEEE/ACL-format paper framing the system as a reproducible, low-compute baseline for continuous bidirectional ASL&harr;ISL research.</td>
+            <td>Zero unverified claims; honest limitations &amp; future work included.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <blockquote class="pull">
+      <p>Scoping to 30&ndash;50 overlapping dynamic words with explicit SVO&harr;SOV reordering and spline pose stitching turns an impossible 40k-word datacenter problem into a verifiable, 30 FPS bidirectional baseline in 48 hours.</p>
+      <footer>Core engineering thesis for our RTX 4070 student research sprint</footer>
+    </blockquote>
+  </section>
+
+  <!-- SOURCES -->
+  <section class="sec-s">
+    <h2>Key References &amp; Datasets</h2>
+    <ol class="sources">
+      <li>Kumar et al. (2025). <a href="https://www.researchgate.net/publication/394336016_Enhanced_Sign_Language_Translation_between_American_Sign_Language_and_Indian_Sign_Language_Using_LLMs" target="_blank" rel="noopener noreferrer">Enhanced Sign Language Translation Between ASL and ISL Using LLMs</a>. IEEE Access, Vol. 13.</li>
+      <li>Wu et al. (2026). <a href="https://arxiv.org/abs/2605.20588" target="_blank" rel="noopener noreferrer">Direct Translation between Sign Languages</a>. arXiv:2605.20588.</li>
+      <li>Anonymous (Sep 2026). <a href="https://arxiv.org/html/2609.35608v1" target="_blank" rel="noopener noreferrer">Simultaneous Translation between Sign Languages</a>. arXiv:2609.35608v1.</li>
+      <li>Elaswad &amp; Saqr (2026). <a href="https://aclanthology.org/2026.wslp-1.22/" target="_blank" rel="noopener noreferrer">Articulator-Level Cross-Lingual Transfer in Sign Language Translation</a>. ACL WSLP 2026.</li>
+      <li>WSLP 2025 &amp; 2026 Proceedings: <a href="https://aclanthology.org/volumes/2025.wslp-main/" target="_blank" rel="noopener noreferrer">SpaMo-OF (2025)</a> &amp; <a href="https://aclanthology.org/events/wslp-2026/" target="_blank" rel="noopener noreferrer">ISLiM / Shared Task Findings (2026)</a>.</li>
+      <li>arXiv:2606.01643v2 (Nov 2026). <a href="https://arxiv.org/html/2606.01643v2" target="_blank" rel="noopener noreferrer">Conditional Collapse in Sign Language Production: A Diagnostic</a>.</li>
+      <li>AI4Bharat / IIT Madras (2020). <a href="https://github.com/AI4Bharat/INCLUDE" target="_blank" rel="noopener noreferrer">INCLUDE / INCLUDE-50 Indian Sign Language Dataset</a> (CC BY 4.0).</li>
+      <li>BITS Pilani Goa &amp; Georgia Tech (Dec 2026). <a href="https://arxiv.org/html/2612.32802" target="_blank" rel="noopener noreferrer">ISL-Connect: Free-Living Indian Sign Language Dataset</a> (CC BY 4.0).</li>
+      <li>Microsoft Research (2023). <a href="https://www.microsoft.com/en-us/research/project/asl-citizen/dataset-description/" target="_blank" rel="noopener noreferrer">ASL Citizen Crowdsourced ASL Dataset</a>.</li>
+      <li>Bragg et al. (2023). <a href="https://danibragg.com/papers/Automatic_Sign_Language_Translation_Perspectives.pdf" target="_blank" rel="noopener noreferrer">Automatic Sign Language Translation: Deaf Community Perspectives</a>. ACM ASSETS 2023.</li>
+    </ol>
+  </section>
+
+</main>
+</body>
+</html>

@@ -1,0 +1,1249 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bilateral Sign Language Translation: State of Research, Benchmarks &amp; Novelty Blueprint (2026)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+<style>
+/* Utilitarian + Deep Research · answer-first split numeral hero · verdict -> s2s landscape -> benchmark gap -> linguistic matrix -> bidirectional pipelines -> datasets & commercial -> novelty blueprint -> sources · Space Grotesk + Inter + JetBrains Mono · crisp gallery white + cobalt & teal accents · 0px radius · single emphasis numeral · inline SVG charts + geometric flow diagrams */
+
+:root {
+  --paper: #FFFFFF;
+  --band: #F3F6FA;
+  --ink: #0F172A;
+  --ink2: #334155;
+  --mute: #475569;
+  --hair: #CBD5E1;
+  --hair-soft: #E2E8F0;
+  --accent: #1D4ED8;
+  --accent-text: #1E3A8A;
+  --accent-2: #0F766E;
+  --accent-2-text: #115E59;
+  --warn-text: #991B1B;
+  --pad-x: clamp(24px, 9.5vw, 112px);
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+
+html {
+  background: var(--paper);
+  color: var(--ink);
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  font-size: 16px;
+  line-height: 1.65;
+  -webkit-font-smoothing: antialiased;
+}
+
+body {
+  margin: 0;
+  padding: 56px var(--pad-x) 88px;
+  background: var(--paper);
+}
+
+main {
+  width: 100%;
+}
+
+/* Typography */
+h1, h2, h3 {
+  font-family: 'Space Grotesk', sans-serif;
+  color: var(--ink);
+  margin: 0;
+  text-wrap: pretty;
+}
+
+h1 {
+  font-size: clamp(36px, 4.4vw, 54px);
+  font-weight: 700;
+  line-height: 1.08;
+  letter-spacing: -0.025em;
+}
+
+h2 {
+  font-size: clamp(24px, 2.5vw, 31px);
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  margin-bottom: 18px;
+}
+
+h3 {
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+  margin-bottom: 8px;
+}
+
+p {
+  margin: 0 0 16px;
+  color: var(--ink2);
+  max-width: 68ch;
+}
+
+p:last-child { margin-bottom: 0; }
+
+a {
+  color: var(--accent-text);
+  text-decoration: underline;
+  text-decoration-color: rgba(30, 58, 138, 0.35);
+  text-underline-offset: 3px;
+}
+
+a:hover {
+  text-decoration-color: var(--accent-text);
+}
+
+strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.mono {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.875em;
+  color: var(--ink);
+}
+
+/* Layout primitives */
+.sec-s {
+  margin-top: 64px;
+  padding-top: 28px;
+  border-top: 1px solid var(--hair);
+}
+
+.hero {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 24px;
+  align-items: end;
+  padding-bottom: 40px;
+  border-bottom: 2px solid var(--ink);
+}
+
+.hero-main {
+  grid-column: 1 / 9;
+}
+
+.hero-deck {
+  margin-top: 18px;
+  font-size: 17px;
+  line-height: 1.6;
+  color: var(--ink2);
+  max-width: 62ch;
+}
+
+.hero-stat {
+  grid-column: 9 / 13;
+  padding-left: 24px;
+  border-left: 1px solid var(--hair);
+}
+
+.hero-num {
+  font-family: 'Space Grotesk', sans-serif;
+  font-size: clamp(56px, 6vw, 72px);
+  font-weight: 700;
+  line-height: 0.95;
+  letter-spacing: -0.03em;
+  color: var(--accent-text);
+}
+
+.hero-num-cap {
+  margin-top: 10px;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--mute);
+  max-width: 28ch;
+}
+
+/* Answer-first verdict strip */
+.verdict-grid {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 24px;
+  margin-top: 32px;
+}
+
+.verdict-lead {
+  grid-column: 1 / 8;
+}
+
+.verdict-lead p {
+  font-size: 16.5px;
+  color: var(--ink);
+}
+
+.verdict-side {
+  grid-column: 8 / 13;
+  padding-left: 24px;
+  border-left: 2px solid var(--accent);
+}
+
+.verdict-side p {
+  font-size: 15px;
+  color: var(--ink2);
+  margin-bottom: 10px;
+}
+
+/* Split section (heading left, prose right) */
+.split {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 24px;
+  align-items: start;
+}
+
+.split-left {
+  grid-column: 1 / 5;
+}
+
+.split-right {
+  grid-column: 5 / 13;
+}
+
+/* Multi-column open strips */
+.cols-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 28px;
+  margin-top: 24px;
+}
+
+.cols-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 32px;
+  margin-top: 24px;
+}
+
+.col-item {
+  padding-top: 14px;
+  border-top: 1px solid var(--hair);
+}
+
+.col-item h3 {
+  color: var(--ink);
+}
+
+.col-item p {
+  font-size: 15px;
+  margin-bottom: 10px;
+}
+
+.metric-inline {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 13px;
+  color: var(--accent-text);
+  white-space: nowrap;
+}
+
+.metric-teal {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 13px;
+  color: var(--accent-2-text);
+  white-space: nowrap;
+}
+
+.metric-warn {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 13px;
+  color: var(--warn-text);
+  white-space: nowrap;
+}
+
+/* Open tables */
+.table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  margin-top: 24px;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+  line-height: 1.5;
+  text-align: left;
+}
+
+thead th {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink);
+  padding: 10px 12px 10px 0;
+  border-bottom: 2px solid var(--ink);
+  vertical-align: bottom;
+}
+
+tbody td {
+  padding: 12px 12px 12px 0;
+  border-bottom: 1px solid var(--hair-soft);
+  color: var(--ink2);
+  vertical-align: top;
+}
+
+tbody tr:last-child td {
+  border-bottom: 1px solid var(--hair);
+}
+
+td.num {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 13px;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+td.flag-warn {
+  color: var(--warn-text);
+  font-weight: 600;
+}
+
+td.flag-good {
+  color: var(--accent-2-text);
+  font-weight: 600;
+}
+
+/* Figures & SVGs */
+figure {
+  margin: 32px 0 0;
+  padding: 0;
+  width: 100%;
+}
+
+.fig-title {
+  font-family: 'Space Grotesk', sans-serif;
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.3;
+  color: var(--ink);
+  margin-bottom: 14px;
+  max-width: 62ch;
+}
+
+figcaption {
+  margin-top: 10px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--mute);
+  max-width: 78ch;
+}
+
+svg.viz {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+/* Pure CSS SVG hover micro-interactions */
+svg.viz .bar-row {
+  transition: opacity 0.15s ease;
+}
+
+svg.viz:hover .bar-row {
+  opacity: 0.42;
+}
+
+svg.viz .bar-row:hover {
+  opacity: 1;
+}
+
+svg.viz .pt-group {
+  transition: opacity 0.15s ease;
+}
+
+svg.viz:hover .pt-group {
+  opacity: 0.35;
+}
+
+svg.viz .pt-group:hover {
+  opacity: 1;
+}
+
+svg.viz .node-box {
+  transition: stroke-width 0.15s ease, opacity 0.15s ease;
+}
+
+svg.viz .node-box:hover rect {
+  stroke-width: 2.2;
+}
+
+/* Full-bleed band (max 1 per report) */
+.full-band {
+  margin-top: 64px;
+  margin-inline: calc(-1 * var(--pad-x));
+  padding: 52px var(--pad-x);
+  background: var(--band);
+  border-top: 1px solid var(--hair);
+  border-bottom: 1px solid var(--hair);
+}
+
+/* Ranked roadmap list (no flex/grid on li) */
+ol.roadmap {
+  list-style: none;
+  counter-reset: road;
+  margin: 24px 0 0;
+  padding: 0;
+}
+
+ol.roadmap li {
+  counter-increment: road;
+  position: relative;
+  padding: 16px 0 16px 46px;
+  border-top: 1px solid var(--hair);
+  max-width: 74ch;
+}
+
+ol.roadmap li:last-child {
+  border-bottom: 1px solid var(--hair);
+}
+
+ol.roadmap li::before {
+  content: counter(road, decimal-leading-zero);
+  position: absolute;
+  left: 0;
+  top: 16px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--accent-text);
+}
+
+ol.roadmap li h3 {
+  margin-bottom: 6px;
+}
+
+ol.roadmap li p {
+  font-size: 15px;
+  margin-bottom: 0;
+}
+
+/* Pull quote */
+blockquote.pull {
+  margin: 48px 0 0;
+  padding: 20px 0 20px 28px;
+  border-left: 3px solid var(--accent);
+  max-width: 60ch;
+}
+
+blockquote.pull p {
+  font-family: 'Space Grotesk', sans-serif;
+  font-size: clamp(22px, 2.3vw, 28px);
+  font-weight: 500;
+  line-height: 1.35;
+  color: var(--ink);
+  margin-bottom: 10px;
+}
+
+blockquote.pull footer {
+  font-size: 14px;
+  color: var(--mute);
+}
+
+/* Sources list */
+ol.sources {
+  margin: 18px 0 0;
+  padding-left: 22px;
+  columns: 2;
+  column-gap: 36px;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--ink2);
+}
+
+ol.sources li {
+  margin-bottom: 8px;
+  break-inside: avoid;
+}
+
+/* Bullet list for key failure modes */
+ul.clean-list {
+  margin: 12px 0 0;
+  padding-left: 20px;
+  max-width: 68ch;
+}
+
+ul.clean-list li {
+  margin-bottom: 10px;
+  color: var(--ink2);
+  font-size: 15.5px;
+}
+
+@media screen and (max-width: 900px) {
+  .hero, .verdict-grid, .split {
+    grid-template-columns: 1fr;
+  }
+  .hero-main, .hero-stat, .verdict-lead, .verdict-side, .split-left, .split-right {
+    grid-column: 1 / -1;
+    padding-left: 0;
+    border-left: none;
+  }
+  .hero-stat {
+    padding-top: 18px;
+    border-top: 1px solid var(--hair);
+  }
+  .verdict-side {
+    padding-top: 14px;
+    border-top: 2px solid var(--accent);
+  }
+  .cols-3, .cols-2 {
+    grid-template-columns: 1fr;
+  }
+  ol.sources {
+    columns: 1;
+  }
+}
+
+@media print {
+  @page { size: A4; margin: 12mm 8mm; background: var(--paper, #fff); }
+  :root { --pad-x: 4mm; }
+  html, body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  body { margin: 0 !important; padding: 0 var(--pad-x) !important; }
+  *:not(.img-wrap) { overflow: visible !important; }
+  * { white-space: normal !important; }
+  section, .sec, .sec-s { margin-top: 32px !important; }
+  table { display: table !important; width: 100% !important; max-width: 100% !important; table-layout: auto !important; border-collapse: collapse; font-size: 12px; }
+  thead { display: table-header-group; }
+  tfoot { display: table-row-group; }
+  th, td { overflow-wrap: break-word; padding: 6px 8px !important; }
+  img, svg { max-width: 100% !important; max-height: 185mm; height: auto; }
+  pre, code { white-space: pre-wrap !important; overflow-wrap: break-word; }
+  tr, li, dt, dd, img, svg, figure, blockquote, pre, article, section > div > div, section > div:has(> h2:last-child, > h3:last-child) { break-inside: avoid; }
+  .cols-3, .cols-2, .full-band { break-inside: avoid; }
+  h1, h2, h3, h4, h5, h6, dt, :first-child:has(+ h2, + h3, + h4) { break-after: avoid; break-inside: avoid; }
+  p { orphans: 3; widows: 3; }
+  main > :last-child, section:last-child, ol:last-child, ul:last-child, li:last-child { margin-bottom: 0 !important; }
+}
+</style>
+</head>
+<body>
+<main>
+
+  <header class="hero">
+    <div class="hero-main">
+      <h1>Live Sign-to-Sign Translation Between ASL, ISL, and BSL Remains an Unsolved Frontier</h1>
+      <p class="hero-deck">A December 2026 audit of IEEE, ACM, Springer, ACL Anthology (WSLP/NAACL/EMNLP), and CVPR/ICLR literature shows zero peer-reviewed, continuous, full-sentence ASL&harr;ISL or ISL&harr;BSL live translation systems—yet 2026 breakthroughs in synthetic back-translation, wait-<em>k</em> motion tokens, and Gaussian splatting finally make a novel prototype buildable.</p>
+    </div>
+    <div class="hero-stat">
+      <div class="hero-num">0</div>
+      <div class="hero-num-cap">Peer-reviewed, open-domain, continuous sentence-level ASL&harr;ISL or ISL&harr;BSL live translation systems published as of December 2026.</div>
+    </div>
+  </header>
+
+  <div class="verdict-grid">
+    <div class="verdict-lead">
+      <p><strong>The honest state of progress:</strong> Papers claiming &ldquo;ASL-to-ISL translation&rdquo; in IEEE and secondary journals are currently restricted to static alphabet fingerspelling or unverified claims. Meanwhile, open-domain continuous Indian Sign Language (ISL) and British Sign Language (BSL) recognition still sit in single-digit BLEU-4 (<span class="mono">2.88&ndash;8.58</span>), and no large-scale parallel continuous ASL&ndash;ISL or ISL&ndash;BSL video dataset exists anywhere in the public literature.</p>
+      <p><strong>Why this is an ideal novelty target:</strong> In May&ndash;September 2026, researchers solved the parallel-data deadlock for ASL&harr;CSL&harr;DGS using <strong>synthetic cross-lingual sign back-translation</strong> (<span class="mono">112,324</span> pairs) and <strong>streaming wait-<em>k</em> direct translation</strong> over discrete VQ-VAE motion tokens—cutting inference latency by <span class="mono">2.3&times;&ndash;2.6&times;</span> over text-pivot cascades. Nobody has adapted this paradigm to <strong>ASL&harr;ISL</strong> or <strong>ISL&harr;BSL</strong> yet.</p>
+    </div>
+    <div class="verdict-side">
+      <p><strong>Scope &amp; Disambiguation:</strong> Throughout this review, <strong>ISL</strong> refers to Indian Sign Language (<span class="mono">ISO 639-3: ins</span>, two-handed alphabet, SOV-preferred), not Irish Sign Language (<span class="mono">isg</span>, one-handed, LSF-derived). All five requested translation axes are analyzed below: English&harr;Sign, Spoken English&harr;Sign, ASL&harr;ISL, ISL&harr;BSL, and live continuous Sign-to-Sign.</p>
+      <p><strong>Revisit trigger:</strong> If Google releases open weights and multilingual ISL/BSL support for SignGemma, or if a certified parallel ASL&ndash;ISL continuous corpus is published, the back-translation bottleneck narrows sharply.</p>
+    </div>
+  </div>
+
+  <!-- SECTION 1: SIGN-TO-SIGN LANDSCAPE -->
+  <section class="sec-s">
+    <div class="split">
+      <div class="split-left">
+        <h2>Separating Continuous Sign-to-Sign Breakthroughs From Alphabet-Only Hype</h2>
+      </div>
+      <div class="split-right">
+        <p>When searching IEEE Xplore and Google Scholar for ASL-to-ISL translation, titles frequently overstate scope. The most prominent 2025 IEEE Access paper, <a href="https://www.researchgate.net/publication/394336016_Enhanced_Sign_Language_Translation_between_American_Sign_Language_and_Indian_Sign_Language_Using_LLMs" target="_blank" rel="noopener noreferrer">Kumar et al. (IEEE Access, Vol. 13, 2025)</a>, proposes a hybrid RFC+CNN recognizer with Gemini-1.5 Flash text cleanup and RIFE-Net video interpolation—yet explicitly notes in its scope that it translates <strong>static alphabet-level gestures only</strong> at ~1 gesture/sec, with no BLEU, chrF, or continuous sentence evaluation. Similarly, low-tier journal claims such as <a href="https://ijcrt.org/papers/IJCRTBX02043.pdf" target="_blank" rel="noopener noreferrer">SignO (IJCRT, July 2026)</a> report &ldquo;89.4% cross-lingual accuracy&rdquo; across ASL, BSL, and ISL without dataset splits, vocabulary size, or reproducible metrics, contradicting every peer-reviewed benchmark.</p>
+        <p>Genuine continuous, sentence-level <strong>Direct Sign-to-Sign Translation (S2ST)</strong> emerged only in 2025&ndash;2026, starting with <a href="https://aclanthology.org/2025.naacl-long.202/" target="_blank" rel="noopener noreferrer">Inan et al. (NAACL 2025)</a> on auto-aligned ASL, CSL, and DGS corpora (317&ndash;2,274 noisy pairs). The watershed moment arrived with <a href="https://arxiv.org/abs/2605.20588" target="_blank" rel="noopener noreferrer">Wu et al. (May/Sep 2026)</a>, who bypassed scarce parallel video by translating spoken transcripts with TranslateGemma-4B, synthesizing source sign motion with a Text-to-Sign model, and pairing it with real target sign videos to create <span class="mono">112,324</span> training pairs across 6 directions of ASL, CSL, and DGS. Trained directly over discrete <strong>SOKE VQ-VAE</strong> motion tokens (1 token &approx; 4 frames), their single direct model beats a 3-stage Sign&rarr;Text&rarr;MT&rarr;Sign cascade by <strong>+1.91 to +3.87 BLEU-4</strong>, cuts motion error ~20%, and runs <strong>2.3&times;&ndash;2.6&times; faster</strong>. In September 2026, <a href="https://arxiv.org/html/2609.35608v1" target="_blank" rel="noopener noreferrer">Simultaneous Translation between Sign Languages (arXiv:2609.35608)</a> extended this to live streaming via wait-<em>k</em> policies, proving live continuous S2ST is technically viable—with <span class="mono">1.15&ndash;3.71s</span> Average Lagging driven by cross-lingual word-order differences.</p>
+      </div>
+    </div>
+
+    <figure>
+      <div class="fig-title">Direct motion-token translation eliminates the text bottleneck and runs 2.3&times;&ndash;2.6&times; faster than pivot cascades</div>
+      <svg class="viz" viewBox="0 0 700 320" role="img" aria-label="Comparison of Pivot Cascade versus Direct Sign-to-Sign Translation pipelines">
+        <defs>
+          <marker id="arr-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+          </marker>
+          <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#1D4ED8"/>
+          </marker>
+        </defs>
+
+        <!-- Row 1: Pivot Cascade -->
+        <text x="12" y="26" font-family="Space Grotesk, sans-serif" font-size="15" font-weight="700" fill="#0F172A">1. Traditional Pivot Cascade (Sign A &rarr; Text &rarr; MT &rarr; Sign B)</text>
+        <text x="688" y="26" text-anchor="end" font-family="JetBrains Mono, monospace" font-size="12.5" fill="#991B1B">Compounding errors &amp; high latency</text>
+
+        <g class="node-box">
+          <title>Source Sign Video (e.g., ASL camera stream)</title>
+          <rect x="12" y="42" width="112" height="58" rx="4" fill="#FFFFFF" stroke="#475569" stroke-width="1.4"/>
+          <text x="68" y="67" text-anchor="middle" font-family="Inter, sans-serif" font-size="13.5" font-weight="600" fill="#0F172A">Source Sign</text>
+          <text x="68" y="85" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="12" fill="#475569">RGB / Pose</text>
+        </g>
+        <line x1="124" y1="71" x2="148" y2="71" stroke="#475569" stroke-width="1.5" marker-end="url(#arr-slate)"/>
+
+        <g class="node-box">
+          <title>Sign-to-Text (SLT) stage — discards spatial loci and prosody</title>
+          <rect x="152" y="42" width="112" height="58" rx="4" fill="#FFFFFF" stroke="#475569" stroke-width="1.4"/>
+          <text x="208" y="67" text-anchor="middle" font-family="Inter, sans-serif" font-size="13.5" font-weight="600" fill="#0F172A">Sign-to-Text</text>
+          <text x="208" y="85" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="12" fill="#475569">SLT Encoder</text>
+        </g>
+        <line x1="264" y1="71" x2="288" y2="71" stroke="#475569" stroke-width="1.5" marker-end="url(#arr-slate)"/>
+
+        <g class="node-box">
+          <title>Text Machine Translation pivot (e.g., English text or gloss)</title>
+          <rect x="292" y="42" width="112" height="58" rx="4" fill="#FFFFFF" stroke="#991B1B" stroke-width="1.4" stroke-dasharray="4 3"/>
+          <text x="348" y="67" text-anchor="middle" font-family="Inter, sans-serif" font-size="13.5" font-weight="600" fill="#991B1B">Text Pivot</text>
+          <text x="348" y="85" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="12" fill="#991B1B">Lossy Bottleneck</text>
+        </g>
+        <line x1="404" y1="71" x2="428" y2="71" stroke="#475569" stroke-width="1.5" marker-end="url(#arr-slate)"/>
+
+        <g class="node-box">
+          <title>Text-to-Sign (SLP) stage — suffers conditional collapse on scarce data</title>
+          <rect x="432" y="42" width="112" height="58" rx="4" fill="#FFFFFF" stroke="#475569" stroke-width="1.4"/>
+          <text x="488" y="67" text-anchor="middle" font-family="Inter, sans-serif" font-size="13.5" font-weight="600" fill="#0F172A">Text-to-Sign</text>
+          <text x="488" y="85" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="12" fill="#475569">SLP Decoder</text>
+        </g>
+        <line x1="544" y1="71" x2="568" y2="71" stroke="#475569" stroke-width="1.5" marker-end="url(#arr-slate)"/>
+
+        <g class="node-box">
+          <title>Target Sign output (e.g., ISL avatar)</title>
+          <rect x="572" y="42" width="116" height="58" rx="4" fill="#FFFFFF" stroke="#475569" stroke-width="1.4"/>
+          <text x="630" y="67" text-anchor="middle" font-family="Inter, sans-serif" font-size="13.5" font-weight="600" fill="#0F172A">Target Sign</text>
+          <text x="630" y="85" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="12" fill="#475569">Avatar / Video</text>
+        </g>
+
+        <text x="348" y="122" text-anchor="middle" font-family="Inter, sans-serif" font-size="13" fill="#991B1B">Drops signing speed, spatial references &amp; facial grammar; requires full utterance before MT</text>
+
+        <!-- Divider -->
+        <line x1="12" y1="152" x2="688" y2="152" stroke="#CBD5E1" stroke-width="1"/>
+
+        <!-- Row 2: Direct Sign-to-Sign -->
+        <text x="12" y="184" font-family="Space Grotesk, sans-serif" font-size="15" font-weight="700" fill="#1E3A8A">2. Direct Motion-Token S2ST (2026 Paradigm: Wu et al. &amp; Simultaneous S2S)</text>
+        <text x="688" y="184" text-anchor="end" font-family="JetBrains Mono, monospace" font-size="12.5" fill="#115E59">2.3&times;&ndash;2.6&times; faster &middot; +1.9 to +3.9 BLEU-4</text>
+
+        <g class="node-box">
+          <title>Live Source Sign input stream</title>
+          <rect x="12" y="202" width="138" height="62" rx="4" fill="#FFFFFF" stroke="#1D4ED8" stroke-width="1.6"/>
+          <text x="81" y="229" text-anchor="middle" font-family="Inter, sans-serif" font-size="14" font-weight="600" fill="#0F172A">Source Sign</text>
+          <text x="81" y="248" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="12" fill="#1E3A8A">Live Stream</text>
+        </g>
+        <line x1="150" y1="233" x2="176" y2="233" stroke="#1D4ED8" stroke-width="1.8" marker-end="url(#arr-blue)"/>
+
+        <g class="node-box">
+          <title>Discrete VQ-VAE motion tokenizer (e.g., SOKE: 1 token per 4 frames)</title>
+          <rect x="180" y="202" width="148" height="62" rx="4" fill="#F3F6FA" stroke="#1D4ED8" stroke-width="1.6"/>
+          <text x="254" y="229" text-anchor="middle" font-family="Inter, sans-serif" font-size="14" font-weight="600" fill="#0F172A">VQ-VAE Tokens</text>
+          <text x="254" y="248" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="12" fill="#1E3A8A">1 tok &approx; 4 frames</text>
+        </g>
+        <line x1="328" y1="233" x2="354" y2="233" stroke="#1D4ED8" stroke-width="1.8" marker-end="url(#arr-blue)"/>
+
+        <g class="node-box">
+          <title>Single Wait-k Direct S2S Transformer trained with synthetic cross-lingual back-translation</title>
+          <rect x="358" y="202" width="164" height="62" rx="4" fill="#EFF6FF" stroke="#1D4ED8" stroke-width="2"/>
+          <text x="440" y="229" text-anchor="middle" font-family="Inter, sans-serif" font-size="14" font-weight="700" fill="#1E3A8A">Wait-k S2S Model</text>
+          <text x="440" y="248" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="12" fill="#1E3A8A">No Text at Inference</text>
+        </g>
+        <line x1="522" y1="233" x2="548" y2="233" stroke="#1D4ED8" stroke-width="1.8" marker-end="url(#arr-blue)"/>
+
+        <g class="node-box">
+          <title>Real-time 3D SMPL-X avatar or 3D Gaussian Splatting (SignSplat) renderer</title>
+          <rect x="552" y="202" width="136" height="62" rx="4" fill="#FFFFFF" stroke="#0F766E" stroke-width="1.8"/>
+          <text x="620" y="229" text-anchor="middle" font-family="Inter, sans-serif" font-size="14" font-weight="600" fill="#0F172A">Target Sign</text>
+          <text x="620" y="248" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="12" fill="#115E59">SMPL-X / Splat</text>
+        </g>
+
+        <text x="350" y="294" text-anchor="middle" font-family="Inter, sans-serif" font-size="13" fill="#115E59">Streaming playback begins after k chunks (1.15&ndash;3.71s lag); trained via synthetic cross-lingual back-translation</text>
+      </svg>
+      <figcaption>Architectural synthesis comparing text-pivot cascades against the 2026 direct motion-token S2ST framework (<a href="https://arxiv.org/abs/2605.20588" target="_blank" rel="noopener noreferrer">Wu et al., 2026</a>; <a href="https://arxiv.org/html/2609.35608v1" target="_blank" rel="noopener noreferrer">arXiv:2609.35608</a>).</figcaption>
+    </figure>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Paper / System</th>
+            <th>Venue &amp; Year</th>
+            <th>Pairs &amp; True Granularity</th>
+            <th>Architecture</th>
+            <th>Verified Metrics</th>
+            <th>Adaptability</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong><a href="https://arxiv.org/abs/2605.20588" target="_blank" rel="noopener noreferrer">Direct Translation between Sign Languages</a></strong> (Wu et al.)</td>
+            <td>arXiv cs.CL/CV (May/Sep 2026)</td>
+            <td class="flag-good">ASL&harr;CSL&harr;DGS (Continuous full-sentence)</td>
+            <td>Direct S2S (no text at inference); SOKE VQ-VAE + synthetic back-translation (112,324 pairs)</td>
+            <td class="num">+1.91 to +3.87 BLEU-4 vs cascade; 2.3&times;&ndash;2.6&times; faster</td>
+            <td><strong>Best template:</strong> swap How2Sign/CSL/DGS for How2Sign + iSign + BOBSL</td>
+          </tr>
+          <tr>
+            <td><strong><a href="https://arxiv.org/html/2609.35608v1" target="_blank" rel="noopener noreferrer">Simultaneous Translation between Sign Languages</a></strong></td>
+            <td>arXiv (Sep 2026)</td>
+            <td class="flag-good">ASL&harr;CSL&harr;DGS (Live streaming continuous)</td>
+            <td>Direct wait-<em>k</em> streaming over SOKE tokens; parallel SMPL-X rendering</td>
+            <td class="num">7.4&ndash;10.4 BLEU; 1.15&ndash;3.71s AL</td>
+            <td>Directly models live buffering for SVO&harr;SOV reordering</td>
+          </tr>
+          <tr>
+            <td><strong><a href="https://aclanthology.org/2025.naacl-long.202/" target="_blank" rel="noopener noreferrer">Aligning Multiple SL Corpora</a></strong> (Inan et al.)</td>
+            <td>NAACL 2025</td>
+            <td class="flag-good">ASL&harr;CSL&harr;DGS (Continuous, auto-aligned)</td>
+            <td>Direct pose-to-pose Transformer on 317&ndash;2,274 auto-aligned pairs</td>
+            <td class="num">0 to ~7 BLEU-4 (Inan-Test)</td>
+            <td>Establishes cross-lingual S2S eval protocol (Inan-Test)</td>
+          </tr>
+          <tr>
+            <td><strong><a href="https://aclanthology.org/2026.wslp-1.22/" target="_blank" rel="noopener noreferrer">Articulator-Level Cross-Lingual Transfer</a></strong> (Elaswad &amp; Saqr)</td>
+            <td>ACL WSLP 2026</td>
+            <td>ASL&rarr;ISL transfer (Continuous SLT to English)</td>
+            <td>Uni-Sign pose-only transfer from ASL/CSL onto iSign</td>
+            <td class="num">3.61 BLEU-4 (ASL&rarr;ISL) vs 0.59 (CSL)</td>
+            <td>Proves matched encoder-decoder pair is required; long-tail recall stays near 0</td>
+          </tr>
+          <tr>
+            <td><strong><a href="https://www.researchgate.net/publication/394336016_Enhanced_Sign_Language_Translation_between_American_Sign_Language_and_Indian_Sign_Language_Using_LLMs" target="_blank" rel="noopener noreferrer">ASL&ndash;ISL Using LLMs</a></strong> (Kumar et al.)</td>
+            <td>IEEE Access (Aug 2025)</td>
+            <td class="flag-warn">ASL&rarr;ISL (Static alphabet / fingerspelling ONLY)</td>
+            <td>Pivot: RFC+CNN silhouettes &rarr; Gemini-1.5 Flash &rarr; RIFE-Net video</td>
+            <td class="num">93.0% recog; 1 sign/sec; no BLEU</td>
+            <td>Not adaptable to continuous signing, ISL grammar, or NMMs</td>
+          </tr>
+          <tr>
+            <td><strong><a href="https://ijcrt.org/papers/IJCRTBX02043.pdf" target="_blank" rel="noopener noreferrer">SignO Bidirectional System</a></strong></td>
+            <td>IJCRT (Jul 2026, low-tier)</td>
+            <td class="flag-warn">Claims ASL/BSL/ISL (Unverified / suspicious)</td>
+            <td>Claims CNN + Transformer + GNN + avatar</td>
+            <td class="num">Claims 89.4% acc (no splits/BLEU)</td>
+            <td>Flagged low-credibility; contradicts peer-reviewed literature</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- SECTION 2: BENCHMARK REALITY CHECK -->
+  <section class="sec-s">
+    <h2>Continuous Benchmarks Expose a 20-Point Gap Between Studio Demos and Real-World ISL/BSL</h2>
+    <p>Evaluating how much progress has actually been made requires separating narrow-domain studio corpora (such as German weather forecasts in PHOENIX-2014T, with 9 signers and 11 hours) from open-domain real-world signing. On PHOENIX-2014T, gloss-free models like <a href="https://arxiv.org/html/2607.09126v1" target="_blank" rel="noopener noreferrer">VTaMo (July 2026)</a> have nearly caught the gloss-based ceiling (<span class="mono">28.86</span> vs. <a href="https://ojs.aaai.org/index.php/AAAI/article/view/42440/46401" target="_blank" rel="noopener noreferrer">HyperSign&rsquo;s 29.35</a>). On open-domain ASL, VTaMo reaches <span class="mono">18.47 BLEU-4</span> on How2Sign and <span class="mono">25.94</span> on OpenASL.</p>
+    <p>On Indian Sign Language and British Sign Language, however, open-domain continuous translation remains far from production usability. On <strong>iSign</strong> (the largest ISL benchmark), the strongest RGB+optical-flow model (<a href="https://aclanthology.org/2025.wslp-main.7.pdf" target="_blank" rel="noopener noreferrer">SpaMo-OF, WSLP 2025</a>) scores <span class="mono">8.58 BLEU-4</span>, while the compact Android-ready pose model (<a href="https://aclanthology.org/events/wslp-2026/" target="_blank" rel="noopener noreferrer">ISLiM, WSLP 2026</a>) scores <span class="mono">5.85</span> at <span class="mono">384 ms</span> latency. Worse, in the <strong>WSLP 2026 blind ISL shared task</strong>, official test BLEU hovered near zero and the best chrF (<span class="mono">0.16</span>) barely beat an input-independent English language model (<span class="mono">0.15</span>)—confirming that low-single-digit scores often measure decoder fluency rather than true visual sign grounding. On <strong>BOBSL</strong> (1,467 hours of BBC BSL), <a href="https://arxiv.org/abs/2308.09622" target="_blank" rel="noopener noreferrer">Context-SLT</a> still sits at <span class="mono">2.88 BLEU-4</span>.</p>
+
+    <figure>
+      <div class="fig-title">Open-domain ISL and BSL translation still trails constrained studio benchmarks by over 20 BLEU-4 points</div>
+      <svg class="viz" viewBox="0 0 700 450" role="img" aria-label="Horizontal bar chart of continuous Sign Language Translation BLEU-4 scores across datasets">
+        <!-- Gridlines (x from 235 to 615 => width 380 for 0..30 BLEU => 12.667 px per BLEU) -->
+        <line x1="235" y1="24" x2="235" y2="396" stroke="#0F172A" stroke-width="1.2"/>
+        <line x1="361.7" y1="24" x2="361.7" y2="396" stroke="#E2E8F0" stroke-width="1"/>
+        <line x1="488.3" y1="24" x2="488.3" y2="396" stroke="#E2E8F0" stroke-width="1"/>
+        <line x1="615" y1="24" x2="615" y2="396" stroke="#E2E8F0" stroke-width="1"/>
+
+        <!-- X-axis ticks -->
+        <text x="235" y="418" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="13" fill="#475569">0</text>
+        <text x="361.7" y="418" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="13" fill="#475569">10</text>
+        <text x="488.3" y="418" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="13" fill="#475569">20</text>
+        <text x="615" y="418" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="13" fill="#475569">30</text>
+        <text x="425" y="440" text-anchor="middle" font-family="Inter, sans-serif" font-size="13" fill="#475569">Continuous Sign-to-Text BLEU-4 score (higher is better)</text>
+
+        <!-- Legend -->
+        <rect x="235" y="4" width="12" height="12" fill="#94A3B8"/>
+        <text x="253" y="14" font-family="Inter, sans-serif" font-size="12.5" fill="#475569">Studio / ASL</text>
+        <rect x="355" y="4" width="12" height="12" fill="#1D4ED8"/>
+        <text x="373" y="14" font-family="Inter, sans-serif" font-size="12.5" fill="#1E3A8A">Open-domain ISL (iSign)</text>
+        <rect x="545" y="4" width="12" height="12" fill="#0F766E"/>
+        <text x="563" y="14" font-family="Inter, sans-serif" font-size="12.5" fill="#115E59">Open-domain BSL</text>
+
+        <!-- Row 1: HyperSign (PHOENIX14T, gloss-based) 29.35 -> w=371.8 -->
+        <g class="bar-row">
+          <title>HyperSign (AAAI 2026, PHOENIX-14T DGS, gloss-based): 29.35 BLEU-4</title>
+          <text x="225" y="52" text-anchor="end" font-family="Inter, sans-serif" font-size="13.5" fill="#334155">HyperSign (DGS studio)</text>
+          <rect x="235" y="34" width="371.8" height="26" rx="2" fill="#94A3B8"/>
+          <text x="615" y="52" font-family="JetBrains Mono, monospace" font-size="13.5" font-weight="500" fill="#0F172A">29.35</text>
+        </g>
+
+        <!-- Row 2: VTaMo (PHOENIX14T, gloss-free) 28.86 -> w=365.6 -->
+        <g class="bar-row">
+          <title>VTaMo (Jul 2026, PHOENIX-14T DGS, gloss-free RGB): 28.86 BLEU-4</title>
+          <text x="225" y="92" text-anchor="end" font-family="Inter, sans-serif" font-size="13.5" fill="#334155">VTaMo (DGS gloss-free)</text>
+          <rect x="235" y="74" width="365.6" height="26" rx="2" fill="#94A3B8"/>
+          <text x="609" y="92" font-family="JetBrains Mono, monospace" font-size="13.5" font-weight="500" fill="#0F172A">28.86</text>
+        </g>
+
+        <!-- Row 3: VTaMo (OpenASL) 25.94 -> w=328.6 -->
+        <g class="bar-row">
+          <title>VTaMo (Jul 2026, OpenASL, gloss-free RGB): 25.94 BLEU-4</title>
+          <text x="225" y="132" text-anchor="end" font-family="Inter, sans-serif" font-size="13.5" fill="#334155">VTaMo (OpenASL)</text>
+          <rect x="235" y="114" width="328.6" height="26" rx="2" fill="#94A3B8"/>
+          <text x="572" y="132" font-family="JetBrains Mono, monospace" font-size="13.5" font-weight="500" fill="#0F172A">25.94</text>
+        </g>
+
+        <!-- Row 4: VTaMo (How2Sign ASL) 18.47 -> w=234.0 -->
+        <g class="bar-row">
+          <title>VTaMo (Jul 2026, How2Sign ASL, gloss-free RGB): 18.47 BLEU-4</title>
+          <text x="225" y="172" text-anchor="end" font-family="Inter, sans-serif" font-size="13.5" fill="#334155">VTaMo (How2Sign ASL)</text>
+          <rect x="235" y="154" width="234.0" height="26" rx="2" fill="#94A3B8"/>
+          <text x="477" y="172" font-family="JetBrains Mono, monospace" font-size="13.5" font-weight="500" fill="#0F172A">18.47</text>
+        </g>
+
+        <!-- Row 5: Uni-Sign (How2Sign ASL) 14.90 -> w=188.7 -->
+        <g class="bar-row">
+          <title>Uni-Sign (ICLR 2025, How2Sign ASL, RGB+Pose): 14.90 BLEU-4</title>
+          <text x="225" y="212" text-anchor="end" font-family="Inter, sans-serif" font-size="13.5" fill="#334155">Uni-Sign (How2Sign ASL)</text>
+          <rect x="235" y="194" width="188.7" height="26" rx="2" fill="#94A3B8"/>
+          <text x="432" y="212" font-family="JetBrains Mono, monospace" font-size="13.5" font-weight="500" fill="#0F172A">14.90</text>
+        </g>
+
+        <!-- Row 6: SpaMo-OF (iSign ISL) 8.58 -> w=108.7 -->
+        <g class="bar-row">
+          <title>SpaMo-OF (WSLP 2025, iSign ISL, RGB+Optical Flow): 8.58 BLEU-4</title>
+          <text x="225" y="252" text-anchor="end" font-family="Inter, sans-serif" font-size="13.5" font-weight="600" fill="#1E3A8A">SpaMo-OF (iSign ISL)</text>
+          <rect x="235" y="234" width="108.7" height="26" rx="2" fill="#1D4ED8"/>
+          <text x="352" y="252" font-family="JetBrains Mono, monospace" font-size="13.5" font-weight="600" fill="#1E3A8A">8.58</text>
+        </g>
+
+        <!-- Row 7: ISLiM (iSign ISL, pose Android CPU) 5.85 -> w=74.1 -->
+        <g class="bar-row">
+          <title>ISLiM (WSLP 2026, iSign ISL, pose-only T5-small, 384ms CPU): 5.85 BLEU-4</title>
+          <text x="225" y="292" text-anchor="end" font-family="Inter, sans-serif" font-size="13.5" font-weight="600" fill="#1E3A8A">ISLiM (iSign ISL pose)</text>
+          <rect x="235" y="274" width="74.1" height="26" rx="2" fill="#1D4ED8"/>
+          <text x="317" y="292" font-family="JetBrains Mono, monospace" font-size="13.5" font-weight="600" fill="#1E3A8A">5.85</text>
+        </g>
+
+        <!-- Row 8: ASL->ISL Transfer (iSign) 3.61 -> w=45.7 -->
+        <g class="bar-row">
+          <title>Elaswad &amp; Saqr (WSLP 2026, ASL-to-ISL Uni-Sign pose transfer on iSign): 3.61 BLEU-4</title>
+          <text x="225" y="332" text-anchor="end" font-family="Inter, sans-serif" font-size="13.5" font-weight="600" fill="#1E3A8A">ASL&rarr;ISL Transfer (iSign)</text>
+          <rect x="235" y="314" width="45.7" height="26" rx="2" fill="#1D4ED8"/>
+          <text x="289" y="332" font-family="JetBrains Mono, monospace" font-size="13.5" font-weight="600" fill="#1E3A8A">3.61</text>
+        </g>
+
+        <!-- Row 9: Context-SLT (BOBSL BSL) 2.88 -> w=36.5 -->
+        <g class="bar-row">
+          <title>Context-SLT (Sincan et al., ICCVW 2023, BOBSL BSL broadcast): 2.88 BLEU-4</title>
+          <text x="225" y="372" text-anchor="end" font-family="Inter, sans-serif" font-size="13.5" font-weight="600" fill="#115E59">Context-SLT (BOBSL BSL)</text>
+          <rect x="235" y="354" width="36.5" height="26" rx="2" fill="#0F766E"/>
+          <text x="280" y="372" font-family="JetBrains Mono, monospace" font-size="13.5" font-weight="600" fill="#115E59">2.88</text>
+        </g>
+      </svg>
+      <figcaption>Verified test BLEU-4 scores from primary publications (2023&ndash;2026). Note: SIGNET (June 2026 leaderboard) reports 27.82 BLEU-4 on How2Sign using extra external training data, excluded here for apples-to-apples comparison. Sources: AAAI 2026, arXiv:2607.09126, ICLR 2025, WSLP 2025/2026, ICCVW 2023.</figcaption>
+    </figure>
+  </section>
+
+  <!-- SECTION 3: LINGUISTIC & STRUCTURAL FRICTION -->
+  <section class="sec-s">
+    <h2>Why ASL, ISL, and BSL Cannot Share Naive Encoders or Word-for-Word Translators</h2>
+    <p>A common engineering mistake is assuming that because the United States, India, and the United Kingdom share spoken English, their sign languages are dialects of English. In reality, <strong>ASL, ISL, and BSL are mutually unintelligible natural languages</strong> with distinct historical families, manual articulator mechanics, and syntactic ordering. Translating live between them requires explicit handling of three structural friction points:</p>
+
+    <div class="cols-3">
+      <div class="col-item">
+        <h3>American Sign Language (ASL)</h3>
+        <p><strong>Lineage:</strong> Descends from Old French Sign Language (LSF), unrelated to BSL.</p>
+        <p><strong>Fingerspelling:</strong> <span class="metric-inline">1-handed</span> (23 handshapes for 26 letters). Non-dominant hand stays largely idle during spelling.</p>
+        <p><strong>Grammar:</strong> Predominantly topic-comment with flexible SVO constructions; rich facial grammar (eyebrows, head tilt) marks questions and conditionals.</p>
+      </div>
+      <div class="col-item">
+        <h3>Indian Sign Language (ISL &middot; ins)</h3>
+        <p><strong>Lineage:</strong> Independent Indo-Pakistani Sign Language family; British colonial contact influenced its manual alphabet, not its core grammar.</p>
+        <p><strong>Fingerspelling:</strong> <span class="metric-warn">2-handed</span> (vowels on non-dominant fingertips). Continuous ISL fingerspelling still yields <span class="metric-warn">82.91% CER</span> (<a href="https://aclanthology.org/volumes/2025.wslp-main/" target="_blank" rel="noopener noreferrer">WSLP 2025</a>).</p>
+        <p><strong>Grammar:</strong> <strong>SOV-preferred</strong>, verb-final, and <strong>clause-final WH-words</strong>; spatial loci and pointing (<span class="mono">INDEX</span>) replace English auxiliaries; significant regional variation (Delhi, Mumbai, Kolkata, Bengaluru) prior to ISLRTC standardization.</p>
+      </div>
+      <div class="col-item">
+        <h3>British Sign Language (BSL)</h3>
+        <p><strong>Lineage:</strong> Core member of the BANZSL family (with Auslan and NZSL); lexically closer to ISL in manual alphabet than ASL is, yet mutually unintelligible with both.</p>
+        <p><strong>Fingerspelling:</strong> <span class="metric-teal">2-handed</span> (minor letter/vowel differences from ISL).</p>
+        <p><strong>Grammar:</strong> Topic-comment / SOV tendencies (e.g., <span class="mono">I CAR BOUGHT</span>); heavy reliance on spoken-English lip mouthings to disambiguate homophonous manual signs.</p>
+      </div>
+    </div>
+
+    <p style="margin-top: 22px;"><strong>Direct engineering impact on live bilateral translation:</strong> First, pose encoders pretrained on ASL suffer severe self-occlusion failures when transferred to two-handed ISL and BSL signs (317 of 500 concepts in <a href="https://arxiv.org/html/2612.32802" target="_blank" rel="noopener noreferrer">ISL-Connect</a> are two-handed, and <a href="https://aclanthology.org/events/wslp-2026/" target="_blank" rel="noopener noreferrer">Lanza, WSLP 2026</a> found up to 65.1% of clips across 7 corpora drop a hand tracker). Second, because ISL places verbs and WH-question words at the end of a clause while ASL often fronts them, a live ASL&harr;ISL translator <strong>cannot translate frame-by-frame with zero delay</strong>—it must buffer 1.15&ndash;3.71 seconds (as quantified in <a href="https://arxiv.org/html/2609.35608v1" target="_blank" rel="noopener noreferrer">arXiv:2609.35608</a>) before committing to target syntax. Third, removing body and facial streams destroys accuracy: <a href="https://aclanthology.org/2026.wslp-1.22/" target="_blank" rel="noopener noreferrer">Elaswad &amp; Saqr (WSLP 2026)</a> proved hands alone carry almost no translation signal on iSign, while <a href="https://arxiv.org/html/2509.10266v1" target="_blank" rel="noopener noreferrer">SignClip (Sep 2025)</a> showed fusing a dedicated lip-reading mouthing encoder pushes gloss-free BLEU-4 up from 24.32 to 24.71.</p>
+  </section>
+
+  <!-- SECTION 4: BIDIRECTIONAL PIPELINES & LIVE CONSTRAINTS -->
+  <section class="sec-s">
+    <h2>Inside the Two Halves: Sign-to-Speech, Speech-to-Sign, and Real-Time Bottlenecks</h2>
+    <div class="cols-2">
+      <div class="col-item">
+        <h3>Sign &rarr; Text &amp; Spoken English (SLT / S2Sp)</h3>
+        <p><strong>Gloss-free convergence:</strong> Between 2023 and 2026, gloss-free SLT jumped from <span class="mono">21.44</span> (GFSLT-VLP) through <a href="https://arxiv.org/abs/2405.04164" target="_blank" rel="noopener noreferrer">Sign2GPT</a> (22.52), <a href="https://arxiv.org/abs/2403.12556" target="_blank" rel="noopener noreferrer">FLa-LLM</a> (23.09), <a href="https://arxiv.org/abs/2404.00925" target="_blank" rel="noopener noreferrer">SignLLM-Gong</a> (23.40), and <a href="https://arxiv.org/html/2408.10593v2" target="_blank" rel="noopener noreferrer">SpaMo</a> (24.32) to <a href="https://arxiv.org/html/2607.09126v1" target="_blank" rel="noopener noreferrer">VTaMo</a> (28.86). For cross-lingual backbones, <a href="https://arxiv.org/abs/2501.15187" target="_blank" rel="noopener noreferrer">Uni-Sign (ICLR 2025)</a> remains the most widely reused RGB+Pose fusion checkpoint, though <a href="https://aclanthology.org/events/wslp-2026/" target="_blank" rel="noopener noreferrer">Peng et al. (WSLP 2026)</a> warned that mT5 output-projection initialization can confound transfer gains by up to 25 accuracy points.</p>
+        <p><strong>Direct Sign-to-Speech (S2Sp) gap:</strong> True end-to-end Sign-to-Audio waveform synthesis without an intermediate text token remains virtually absent from major benchmarks. Deployed systems cascade Sign&rarr;Text&rarr;TTS (e.g., <a href="https://www.researchgate.net/publication/395286643_Intelligent_System_for_Automatic_Bidirectional_Sign_Language_Translation_Based_on_Recognition_and_Synthesis_of_Audiovisual_and_Sign_Speech" target="_blank" rel="noopener noreferrer">ISPRS 2025</a>, constrained to 84 medical phrases), which strips out signing prosody, pacing, and emphasis.</p>
+        <p><strong>Live streaming segmentation:</strong> Standard CTC recognizers collapse when run on short live windows due to train-long/infer-short mismatch. <a href="https://arxiv.org/html/2401.05336v2" target="_blank" rel="noopener noreferrer">Zuo et al. (EMNLP 2024)</a> solved this by training a sliding-window ISLR encoder via CTC forced alignment paired with a wait-<em>k</em> decoder; on live ISL webcams, <a href="https://www.researchgate.net/publication/390221675_Toward_Real-Time_Recognition_of_Continuous_Indian_Sign_Language_A_Multi-Modal_Approach_Using_RGB_and_Pose" target="_blank" rel="noopener noreferrer">SignFlow (IEEE Access 2025)</a> downsamples to 6 FPS (WER 19).</p>
+      </div>
+      <div class="col-item">
+        <h3>Spoken English / Text &rarr; Sign Production (SLP)</h3>
+        <p><strong>Parametric avatars vs. learned pose tokens:</strong> Legacy <a href="https://vh.cmp.uea.ac.uk/index.php/JASigning_Demos" target="_blank" rel="noopener noreferrer">HamNoSys/SiGML/JASigning</a> avatars run in real time on CPUs but look robotic and require manual linguistic transcription. Modern 2025&ndash;2026 systems generate continuous 3D pose directly: <a href="https://arxiv.org/abs/2405.10718" target="_blank" rel="noopener noreferrer">SignLLM (Fang et al., ICCV 2025W)</a> supports 8 sign languages via compressed 3D skeletons, <a href="https://openaccess.thecvf.com/content/CVPR2026/papers/Liu_SignPR_A_Progressive_Vector-Quantized_Diffusion_Framework_for_Sign_Language_Production_CVPR_2026_paper.pdf" target="_blank" rel="noopener noreferrer">SignPR (CVPR 2026)</a> achieves FID 2.15 via regional VQ-Diffusion, and <a href="https://ijcai.org/proceedings/2026/823" target="_blank" rel="noopener noreferrer">Sign-Pose-VQ-VAE (IJCAI 2026)</a> achieved <strong>47.20 back-translation BLEU-4</strong> and a <strong>4.33/5 rating from certified ISLRTC interpreters</strong> on gloss-driven ISL.</p>
+        <p><strong>Live photorealistic rendering:</strong> Pixel-space diffusion models (<a href="https://arxiv.org/abs/2308.16082" target="_blank" rel="noopener noreferrer">SignDiff</a>, <a href="https://eccv.ecva.net/virtual/2024/poster/2581" target="_blank" rel="noopener noreferrer">SignGen ECCV 2024</a>, <a href="https://arxiv.org/html/2611.39377v1" target="_blank" rel="noopener noreferrer">VQ-Diffusion Nov 2026</a>) are strictly offline (hundreds of denoising steps). For live rendering, <a href="https://arxiv.org/abs/2505.02108" target="_blank" rel="noopener noreferrer">SignSplat (May 2025)</a> introduces <strong>3D Gaussian Splatting</strong> for articulated sign hands and faces—bridging real-time frame rates and photorealism.</p>
+        <p><strong>Critical 2026 warning (Conditional Collapse):</strong> <a href="https://arxiv.org/html/2606.01643v2" target="_blank" rel="noopener noreferrer">arXiv:2606.01643 (Nov 2026)</a> proved SLP models trained on low-coverage corpora like How2Sign can cheat FID and back-translation BLEU by outputting an anatomically smooth &ldquo;mean motion&rdquo; while ignoring the input text entirely.</p>
+      </div>
+    </div>
+
+    <figure>
+      <div class="fig-title">Real-time pose extractors force a sharp trade-off between webcam frame rate and hand-occlusion survival</div>
+      <svg class="viz" viewBox="0 0 700 390" role="img" aria-label="Scatter plot comparing GPU FPS versus Occlusion Correctness percent for seven pose estimators">
+        <!-- Plot area: x=80..650 (width 570, 0..25 FPS => 22.8 px/FPS); y=320..36 (height 284, 0..100% => 2.84 px/%) -->
+        <!-- Gridlines -->
+        <line x1="80" y1="320" x2="650" y2="320" stroke="#0F172A" stroke-width="1.2"/>
+        <line x1="80" y1="36" x2="80" y2="320" stroke="#0F172A" stroke-width="1.2"/>
+
+        <!-- Y gridlines: 25%, 50%, 75%, 100% -->
+        <line x1="80" y1="249" x2="650" y2="249" stroke="#E2E8F0" stroke-width="1"/>
+        <line x1="80" y1="178" x2="650" y2="178" stroke="#E2E8F0" stroke-width="1"/>
+        <line x1="80" y1="107" x2="650" y2="107" stroke="#E2E8F0" stroke-width="1"/>
+        <line x1="80" y1="36" x2="650" y2="36" stroke="#E2E8F0" stroke-width="1"/>
+
+        <!-- X gridlines: 5, 10, 15, 20, 25 FPS -->
+        <line x1="194" y1="36" x2="194" y2="320" stroke="#E2E8F0" stroke-width="1"/>
+        <line x1="308" y1="36" x2="308" y2="320" stroke="#E2E8F0" stroke-width="1"/>
+        <line x1="422" y1="36" x2="422" y2="320" stroke="#E2E8F0" stroke-width="1"/>
+        <line x1="536" y1="36" x2="536" y2="320" stroke="#E2E8F0" stroke-width="1"/>
+        <line x1="650" y1="36" x2="650" y2="320" stroke="#E2E8F0" stroke-width="1"/>
+
+        <!-- Real-time 15 FPS reference line -->
+        <line x1="422" y1="36" x2="422" y2="320" stroke="#0F766E" stroke-width="1.2" stroke-dasharray="5 4"/>
+        <text x="428" y="52" font-family="JetBrains Mono, monospace" font-size="12" fill="#115E59">15 FPS live threshold</text>
+
+        <!-- Y ticks -->
+        <text x="70" y="324" text-anchor="end" font-family="JetBrains Mono, monospace" font-size="13" fill="#475569">0%</text>
+        <text x="70" y="253" text-anchor="end" font-family="JetBrains Mono, monospace" font-size="13" fill="#475569">25%</text>
+        <text x="70" y="182" text-anchor="end" font-family="JetBrains Mono, monospace" font-size="13" fill="#475569">50%</text>
+        <text x="70" y="111" text-anchor="end" font-family="JetBrains Mono, monospace" font-size="13" fill="#475569">75%</text>
+        <text x="70" y="40" text-anchor="end" font-family="JetBrains Mono, monospace" font-size="13" fill="#475569">100%</text>
+        <text x="22" y="178" text-anchor="middle" transform="rotate(-90 22 178)" font-family="Inter, sans-serif" font-size="13" fill="#475569">Occlusion correctness (%)</text>
+
+        <!-- X ticks -->
+        <text x="80" y="344" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="13" fill="#475569">0</text>
+        <text x="194" y="344" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="13" fill="#475569">5</text>
+        <text x="308" y="344" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="13" fill="#475569">10</text>
+        <text x="422" y="344" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="13" fill="#475569">15</text>
+        <text x="536" y="344" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="13" fill="#475569">20</text>
+        <text x="650" y="344" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="13" fill="#475569">25</text>
+        <text x="365" y="372" text-anchor="middle" font-family="Inter, sans-serif" font-size="13" fill="#475569">GPU pipeline speed (frames per second)</text>
+
+        <!-- Data points -->
+        <!-- Sapiens: 3.29 FPS (x=155.0), 100% (y=36) -->
+        <g class="pt-group">
+          <title>Sapiens (308 kpts): 3.29 GPU FPS, 100.0% occlusion correctness, 11.53 missing-hand BLEU</title>
+          <circle cx="155" cy="36" r="7" fill="#1D4ED8"/>
+          <text x="169" y="41" font-family="Inter, sans-serif" font-size="13.5" font-weight="600" fill="#1E3A8A">Sapiens</text>
+        </g>
+
+        <!-- MediaPipe Holistic: 3.15 FPS (x=151.8), 73.33% (y=111.7) -->
+        <g class="pt-group">
+          <title>MediaPipe Holistic (576 3D kpts): 3.15 GPU FPS in eval pipeline, 73.33% occlusion correctness, binary hand dropout</title>
+          <circle cx="152" cy="112" r="7" fill="#1D4ED8"/>
+          <text x="166" y="106" font-family="Inter, sans-serif" font-size="13.5" font-weight="600" fill="#0F172A">MediaPipe Holistic</text>
+        </g>
+
+        <!-- OpenPose: 4.40 FPS (x=180.3), 66.66% (y=130.7) -->
+        <g class="pt-group">
+          <title>OpenPose (137 kpts): 4.40 GPU FPS, 66.66% occlusion correctness</title>
+          <circle cx="180" cy="131" r="6.5" fill="#475569"/>
+          <text x="194" y="136" font-family="Inter, sans-serif" font-size="13.5" fill="#334155">OpenPose</text>
+        </g>
+
+        <!-- SDPose: 0.84 FPS (x=99.2), 46.66% (y=187.5) -->
+        <g class="pt-group">
+          <title>SDPose (133 kpts): 0.84 GPU FPS, 46.66% occlusion correctness, highest missing-hand BLEU (11.68)</title>
+          <circle cx="99" cy="188" r="6.5" fill="#475569"/>
+          <text x="113" y="192" font-family="Inter, sans-serif" font-size="13.5" fill="#334155">SDPose</text>
+        </g>
+
+        <!-- MMPose WholeBody: 3.81 FPS (x=166.9), 33.33% (y=225.3) -->
+        <g class="pt-group">
+          <title>MMPose WholeBody (133 kpts): 3.81 GPU FPS, 33.33% occlusion correctness</title>
+          <circle cx="167" cy="225" r="6.5" fill="#475569"/>
+          <text x="181" y="230" font-family="Inter, sans-serif" font-size="13.5" fill="#334155">MMPose WholeBody</text>
+        </g>
+
+        <!-- SMPLest-X: 8.36 FPS (x=270.6), 0% (y=320) -->
+        <g class="pt-group">
+          <title>SMPLest-X (137 SMPL-X kpts): 8.36 GPU FPS, 0.0% occlusion correctness</title>
+          <circle cx="271" cy="316" r="6.5" fill="#991B1B"/>
+          <text x="285" y="312" font-family="Inter, sans-serif" font-size="13.5" fill="#991B1B">SMPLest-X</text>
+        </g>
+
+        <!-- AlphaPose: 22.89 FPS (x=601.9), 40.00% (y=206.4) -->
+        <g class="pt-group">
+          <title>AlphaPose (136 kpts): 22.89 GPU FPS, 40.0% occlusion correctness, 11.25 missing-hand BLEU</title>
+          <circle cx="602" cy="206" r="7.5" fill="#0F766E"/>
+          <text x="588" y="192" text-anchor="end" font-family="Inter, sans-serif" font-size="13.5" font-weight="600" fill="#115E59">AlphaPose</text>
+        </g>
+      </svg>
+      <figcaption>Full-pipeline GPU throughput vs. hand-occlusion correctness benchmarked for Sign Language Translation (<a href="https://arxiv.org/html/2604.24609v1" target="_blank" rel="noopener noreferrer">arXiv:2604.24609v1, 2026</a>). Notice no single extractor sits in the top-right quadrant (high FPS + high occlusion survival).</figcaption>
+    </figure>
+  </section>
+
+  <!-- SECTION 5: DATASETS & COMMERCIAL REALITY -->
+  <section class="sec-s">
+    <h2>What You Can Actually Adapt: Open Datasets, Commercial Limits, and Deaf Community Critiques</h2>
+    <p>As of December 2026, <strong>no open-domain, parallel, continuous sentence-level ASL&ndash;ISL or ISL&ndash;BSL video dataset exists</strong>. The closest multi-sign-language sentence-aligned corpus is <a href="https://arxiv.org/pdf/2311.10174" target="_blank" rel="noopener noreferrer">JWSign</a> (2,530 hours across 98 sign languages), which consists exclusively of Jehovah&rsquo;s Witness Bible verses via loader links—too narrow in domain for everyday conversation. However, strong monolingual continuous datasets now exist for all three languages and can be paired via synthetic back-translation or multilingual pretraining:</p>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Dataset (Year)</th>
+            <th>Lang</th>
+            <th>Granularity</th>
+            <th>Scale (Hours / Clips / Signers)</th>
+            <th>Modalities &amp; Key Caveat</th>
+            <th>License</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong><a href="https://exploration-lab.github.io/iSign/" target="_blank" rel="noopener noreferrer">iSign</a></strong> (IIT Kanpur + ISLRTC, 2024)</td>
+            <td>ISL</td>
+            <td>Continuous + isolated</td>
+            <td class="num">252h / 118,228 pairs</td>
+            <td>RGB, MediaPipe poses, English text; only 593 human-validated pairs</td>
+            <td>CC BY-NC-ND 4.0</td>
+          </tr>
+          <tr>
+            <td><strong><a href="https://github.com/Exploration-Lab/ISLTranslate" target="_blank" rel="noopener noreferrer">ISLTranslate</a></strong> (ACL Findings 2023)</td>
+            <td>ISL</td>
+            <td>Continuous</td>
+            <td class="num">55h / 31,222 pairs</td>
+            <td>Gloss-free English + MediaPipe poses; 291 human-validated pairs</td>
+            <td>CC BY-NC-SA 4.0</td>
+          </tr>
+          <tr>
+            <td><strong><a href="https://arxiv.org/html/2612.32802" target="_blank" rel="noopener noreferrer">ISL-Connect</a></strong> (BITS Goa + GaTech, Dec 2026)</td>
+            <td>ISL</td>
+            <td>Isolated (free-living)</td>
+            <td class="num">111h / 86,906 clips / 15 signers</td>
+            <td>Commodity tablets, unconstrained lighting, RGB + MediaPipe/MMPose</td>
+            <td>CC BY 4.0</td>
+          </tr>
+          <tr>
+            <td><strong><a href="https://cs.rkmvu.ac.in/~isl/dataset.html" target="_blank" rel="noopener noreferrer">FDMSE-ISL</a></strong> (RKMVERI, 2024/25)</td>
+            <td>ISL</td>
+            <td>Isolated multi-view</td>
+            <td class="num">36.2h / 40,033 clips / 20 Deaf</td>
+            <td>3&times;60 fps RGB + Kinect RGB-D; South Indian Deaf signers</td>
+            <td>Research request</td>
+          </tr>
+          <tr>
+            <td><strong><a href="https://arxiv.org/html/2408.13585v1" target="_blank" rel="noopener noreferrer">How2Sign</a></strong> (2021) / <strong>OpenASL</strong> (2022)</td>
+            <td>ASL</td>
+            <td>Continuous</td>
+            <td class="num">80h (35k) / 288h (94k+)</td>
+            <td>How2Sign: multi-view + pose + gloss; OpenASL: 200+ in-the-wild signers</td>
+            <td>CC BY-NC 4.0</td>
+          </tr>
+          <tr>
+            <td><strong><a href="https://arxiv.org/html/2412.09475v1" target="_blank" rel="noopener noreferrer">BOBSL</a></strong> (BBC/Oxford, 2021)</td>
+            <td>BSL</td>
+            <td>Continuous</td>
+            <td class="num">1,467h / ~1.2M sents / 39 signers</td>
+            <td>BBC broadcasts, weakly aligned subtitles + automatic sign spotting</td>
+            <td>BBC contract</td>
+          </tr>
+          <tr>
+            <td><strong><a href="https://arxiv.org/html/2407.11144v1" target="_blank" rel="noopener noreferrer">YouTube-SL-25</a></strong> (Google, ICLR 2025)</td>
+            <td>25+ SLs</td>
+            <td>Continuous multilingual</td>
+            <td class="num">3,207h (1,394h ASL, 209h ISL, 74h BSL)</td>
+            <td>Weakly aligned captions; ISL spans only 8 channels (low signer diversity)</td>
+            <td>CC BY 4.0 (meta)</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p style="margin-top: 28px;"><strong>Commercial products audit:</strong> Not a single commercial product offers live, continuous, camera-to-camera translation between two different sign languages (such as ASL&harr;ISL). Industry deployments remain overwhelmingly <strong>unidirectional</strong> (Text/Audio&rarr;Sign) or restricted to ASL&harr;English with unverified internal accuracy:</p>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Product / Initiative</th>
+            <th>Direction &amp; Languages</th>
+            <th>Hardware &amp; Output</th>
+            <th>Verified Production Reality vs. Marketing</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong><a href="https://www.signapse.ai/" target="_blank" rel="noopener noreferrer">Signapse</a></strong></td>
+            <td>Unidirectional Text/Audio&rarr;BSL, ASL, DGS</td>
+            <td>Cloud API / station displays; photorealistic gen-AI video</td>
+            <td>Deployed in UK rail trials (South Western Railway) with Deaf translator approval; <strong>not</strong> live sign-to-sign</td>
+          </tr>
+          <tr>
+            <td><strong><a href="https://www.sign-speak.com/" target="_blank" rel="noopener noreferrer">Sign-Speak</a></strong> (Deaf-owned)</td>
+            <td>Bidirectional ASL&harr;English API</td>
+            <td>Webcam REST/WebSocket; captions + chroma-keyed avatar</td>
+            <td>ASL only; markets internal BLEU 54&ndash;60 without independent third-party benchmark verification</td>
+          </tr>
+          <tr>
+            <td><strong><a href="https://www.prnewswire.com/news-releases/sorenson-acquires-omnibridge-and-hand-talk-to-develop-automated-sign-language-translation-capabilities-302361413.html" target="_blank" rel="noopener noreferrer">Hand Talk &amp; OmniBridge</a></strong> (Sorenson, Jan 2025)</td>
+            <td>Text&rarr;Libras/ASL (Hand Talk); ASL SDK (OmniBridge)</td>
+            <td>Web plugin 3D cartoon avatars / SaaS SDK</td>
+            <td>Acquired by Sorenson in Jan 2025; no open-domain live cross-sign-language translation shipped</td>
+          </tr>
+          <tr>
+            <td><strong><a href="https://3seaseurope.com/signall-translate-sign-language/" target="_blank" rel="noopener noreferrer">SignAll</a></strong></td>
+            <td>ASL&rarr;English text</td>
+            <td>4-camera workstation (3 depth + 1 RGB)</td>
+            <td>ASL only; &euro;1,300&ndash;&euro;5,000+ fixed kiosk setup, not consumer single-camera mobile</td>
+          </tr>
+          <tr>
+            <td><strong><a href="https://multilingual.com/google-signgemma-on-device-asl-translation/" target="_blank" rel="noopener noreferrer">Google SignGemma</a></strong></td>
+            <td>ASL&rarr;English (on-device Gemini Nano)</td>
+            <td>Unveiled May 2025 (&gt;10k hrs ASL)</td>
+            <td><strong>Still unreleased</strong> with no official timeline or peer-reviewed benchmarks as of late 2026 (<a href="https://discuss.ai.google.dev/t/signgemma-release-date/113794" target="_blank" rel="noopener noreferrer">Google Forum</a>)</td>
+          </tr>
+          <tr>
+            <td><strong><a href="https://www.ava.me/" target="_blank" rel="noopener noreferrer">Ava</a></strong> / <strong>Huawei StorySign</strong></td>
+            <td>Speech&rarr;Text / Curated books&rarr;10 SLs</td>
+            <td>Mic captions / static book OCR</td>
+            <td>Ava is speech captioning (human ASL add-on); StorySign reads 1 pre-translated book per language</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <ul class="clean-list" style="margin-top: 24px;">
+      <li><strong>Signer-independence collapse in the wild:</strong> In <a href="https://kirandevraj.github.io/ISL-Fingerspelling/" target="_blank" rel="noopener noreferrer">ISL-FS-Dense (2026)</a>, character error rate more than triples on unseen signers (<span class="mono">4.87% &rarr; 16.8%</span>), and cross-dataset transfer from free-living tablets (<span class="mono">ISL-Connect</span>) to studio corpora drops to 62.9%&ndash;72.9% Top-1 even on matching signs.</li>
+      <li><strong>Deaf community &amp; ethical requirements:</strong> In <a href="https://danibragg.com/papers/Automatic_Sign_Language_Translation_Perspectives.pdf" target="_blank" rel="noopener noreferrer">Bragg et al. (ACM ASSETS &rsquo;23)</a>, over <strong>90%</strong> of U.S. Deaf respondents flagged missing non-manual grammar, hearing-led profiteering, and risk of AI eroding legal interpreter mandates. <a href="https://www.researchgate.net/publication/391462222_Deaf_in_AI_AI_language_technologies_and_the_erosion_of_linguistic_rights" target="_blank" rel="noopener noreferrer">De Meulder (&ldquo;Deaf in AI&rdquo;)</a> further warns that training on live hearing interpreters (like broadcast/educational dubs) bakes spoken-language word order into the model.</li>
+    </ul>
+  </section>
+
+  <!-- SECTION 6: NOVELTY BLUEPRINT (FULL-BLEED BAND) -->
+  <section class="full-band">
+    <h2>Five High-Impact Novelty Paths to Build a Live Bilateral ASL&harr;ISL Prototype</h2>
+    <p>Rather than copying alphabet classifiers or building another brittle Sign&rarr;English&rarr;Sign cascade, your highest-leverage research contributions lie in adapting the 2025&ndash;2026 breakthroughs above to the completely open <strong>ASL&harr;ISL</strong> and <strong>ISL&harr;BSL</strong> space.</p>
+
+    <figure>
+      <div class="fig-title">Proposed live bilateral ASL&harr;ISL research blueprint combining five 2025&ndash;2026 breakthroughs</div>
+      <svg class="viz" viewBox="0 0 700 265" role="img" aria-label="System blueprint for a live bilateral ASL to ISL translation research prototype">
+        <defs>
+          <marker id="arr-b2" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#1D4ED8"/>
+          </marker>
+          <marker id="arr-t2" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#0F766E"/>
+          </marker>
+        </defs>
+
+        <!-- Input -->
+        <g class="node-box">
+          <title>Single webcam stream from User A (ASL or ISL)</title>
+          <rect x="8" y="72" width="96" height="72" rx="4" fill="#FFFFFF" stroke="#0F172A" stroke-width="1.6"/>
+          <text x="56" y="102" text-anchor="middle" font-family="Inter, sans-serif" font-size="13.5" font-weight="600" fill="#0F172A">Webcam</text>
+          <text x="56" y="121" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="12" fill="#475569">ASL / ISL</text>
+        </g>
+
+        <!-- Split arrows to dual streams -->
+        <path d="M 104 94 L 128 52 L 146 52" fill="none" stroke="#1D4ED8" stroke-width="1.6" marker-end="url(#arr-b2)"/>
+        <path d="M 104 122 L 128 164 L 146 164" fill="none" stroke="#0F766E" stroke-width="1.6" marker-end="url(#arr-t2)"/>
+
+        <!-- Upper stream: Dominance-canonicalized pose -->
+        <g class="node-box">
+          <title>Dominance-canonicalized body and two-handed pose stream (Lanza WSLP 2026)</title>
+          <rect x="150" y="20" width="152" height="62" rx="4" fill="#FFFFFF" stroke="#1D4ED8" stroke-width="1.6"/>
+          <text x="226" y="47" text-anchor="middle" font-family="Inter, sans-serif" font-size="13.5" font-weight="600" fill="#0F172A">Body &amp; Hand Pose</text>
+          <text x="226" y="66" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="12" fill="#1E3A8A">Canonical + VQ-VAE</text>
+        </g>
+
+        <!-- Lower stream: Mouthing + NMM -->
+        <g class="node-box">
+          <title>Facial non-manual markers and lip-reading mouthing encoder (SignClip 2025)</title>
+          <rect x="150" y="132" width="152" height="62" rx="4" fill="#FFFFFF" stroke="#0F766E" stroke-width="1.6"/>
+          <text x="226" y="159" text-anchor="middle" font-family="Inter, sans-serif" font-size="13.5" font-weight="600" fill="#0F172A">Face &amp; Mouthing</text>
+          <text x="226" y="178" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="12" fill="#115E59">NMM Gated Fusion</text>
+        </g>
+
+        <!-- Merge into Wait-k Translator -->
+        <path d="M 302 52 L 326 94 L 346 94" fill="none" stroke="#1D4ED8" stroke-width="1.6" marker-end="url(#arr-b2)"/>
+        <path d="M 302 164 L 326 122 L 346 122" fill="none" stroke="#0F766E" stroke-width="1.6" marker-end="url(#arr-t2)"/>
+
+        <g class="node-box">
+          <title>Direct Wait-k Cross-Lingual Translator trained via synthetic back-translation on How2Sign + iSign</title>
+          <rect x="350" y="62" width="166" height="92" rx="4" fill="#EFF6FF" stroke="#1D4ED8" stroke-width="2"/>
+          <text x="433" y="94" text-anchor="middle" font-family="Space Grotesk, sans-serif" font-size="14.5" font-weight="700" fill="#1E3A8A">Wait-k S2S Core</text>
+          <text x="433" y="114" text-anchor="middle" font-family="Inter, sans-serif" font-size="12.5" fill="#1E3A8A">SVO &harr; SOV Buffer</text>
+          <text x="433" y="134" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="12" fill="#1E3A8A">Synth Back-Trans</text>
+        </g>
+
+        <!-- Offline Training Note underneath -->
+        <line x1="433" y1="196" x2="433" y2="158" stroke="#475569" stroke-width="1.2" stroke-dasharray="3 3" marker-end="url(#arr-b2)"/>
+        <text x="433" y="216" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="12" fill="#475569">Offline pretrain: How2Sign + iSign + BOBSL</text>
+        <text x="433" y="234" text-anchor="middle" font-family="Inter, sans-serif" font-size="12.5" fill="#475569">(Zero parallel video required at training)</text>
+
+        <!-- Output Renderer -->
+        <line x1="516" y1="108" x2="548" y2="108" stroke="#0F766E" stroke-width="1.8" marker-end="url(#arr-t2)"/>
+        <g class="node-box">
+          <title>Real-time 3D SMPL-X avatar or SignSplat Gaussian Splatting renderer for User B</title>
+          <rect x="552" y="66" width="140" height="84" rx="4" fill="#FFFFFF" stroke="#0F766E" stroke-width="1.8"/>
+          <text x="622" y="96" text-anchor="middle" font-family="Inter, sans-serif" font-size="14" font-weight="600" fill="#0F172A">Live Renderer</text>
+          <text x="622" y="116" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="12" fill="#115E59">SignSplat / 3D</text>
+          <text x="622" y="135" text-anchor="middle" font-family="Inter, sans-serif" font-size="12.5" fill="#475569">ISL &harr; ASL Out</text>
+        </g>
+      </svg>
+      <figcaption>Modular research blueprint combining dominance canonicalization (WSLP 2026), mouthing fusion (SignClip 2025), synthetic back-translation (Wu et al. 2026), wait-<em>k</em> streaming (arXiv:2609.35608), and 3D Gaussian Splatting (SignSplat 2025).</figcaption>
+    </figure>
+
+    <ol class="roadmap">
+      <li>
+        <h3>First Continuous ASL&harr;ISL &amp; ISL&harr;BSL Dataset via Cross-Lingual Sign Back-Translation</h3>
+        <p>Adapt <a href="https://arxiv.org/abs/2605.20588" target="_blank" rel="noopener noreferrer">Wu et al. (2026)</a> to pair <strong>How2Sign / OpenASL</strong> (ASL), <strong>iSign / ISLTranslate</strong> (ISL), and <strong>BOBSL</strong> (BSL). Because all three datasets already carry English transcripts, you don&rsquo;t even need a noisy spoken-language MT step—you can align semantically matched English sentences directly across corpora (or via LLM paraphrase matching) and synthesize paired motion tokens with <a href="https://ijcai.org/proceedings/2026/823" target="_blank" rel="noopener noreferrer">Sign-Pose-VQ-VAE</a> (ISL) and <a href="https://arxiv.org/abs/2405.10718" target="_blank" rel="noopener noreferrer">SignLLM</a> (ASL). Publishing the first continuous ASL&harr;ISL benchmark alone is a strong ACL/WSLP/EMNLP contribution.</p>
+      </li>
+      <li>
+        <h3>Syntax-Aware Wait-<em>k</em> Streaming for SVO&harr;SOV Sign Reordering</h3>
+        <p>Current simultaneous S2ST (<a href="https://arxiv.org/html/2609.35608v1" target="_blank" rel="noopener noreferrer">arXiv:2609.35608</a>) uses a fixed wait-<em>k</em> lag. Developing an <strong>adaptive policy</strong> that detects ISL clause-final WH-markers and negation headshakes (via facial NMM cues) to dynamically flush or hold the buffer directly addresses the biggest latency-vs-accuracy bottleneck between ASL and ISL.</p>
+      </li>
+      <li>
+        <h3>Occlusion-Resilient Dual-Stream Front-End (Two-Handed + Mouthing)</h3>
+        <p>Combine <strong>dominance canonicalization</strong> (<a href="https://aclanthology.org/events/wslp-2026/" target="_blank" rel="noopener noreferrer">Lanza, WSLP 2026</a>, +6.01% cross-lingual gain) with <strong>gated mouthing fusion</strong> (<a href="https://arxiv.org/html/2509.10266v1" target="_blank" rel="noopener noreferrer">SignClip 2025</a>) and temporal confidence interpolation to fix MediaPipe&rsquo;s binary hand-dropout failure on two-handed ISL and BSL signs.</p>
+      </li>
+      <li>
+        <h3>Real-Time Articulated Rendering via SignSplat or Compact SMPL-X</h3>
+        <p>Skip pixel-space diffusion for live communication. Pair discrete VQ-VAE motion token outputs with either a lightweight Unity/WebGL SMPL-X avatar (sub-20ms frame time) or <a href="https://arxiv.org/abs/2505.02108" target="_blank" rel="noopener noreferrer">SignSplat</a> 3D Gaussian Splatting for natural co-articulation and facial expressions at 30+ FPS.</p>
+      </li>
+      <li>
+        <h3>Anti-Collapse, Deaf-in-the-Loop Evaluation Protocol</h3>
+        <p>Never rely solely on BLEU-4 or FID—both can be gamed by decoder fluency (<a href="https://aclanthology.org/events/wslp-2026/" target="_blank" rel="noopener noreferrer">WSLP 2026</a>) or mean-motion conditional collapse (<a href="https://arxiv.org/html/2606.01643v2" target="_blank" rel="noopener noreferrer">arXiv:2606.01643</a>). Co-design a small, high-quality <strong>human-signed parallel test set</strong> (200&ndash;500 everyday sentences signed by native Deaf ASL and ISL signers—not hearing interpreters) and pair DTW-MPJPE / BLEURT with certified Deaf comprehension ratings.</p>
+      </li>
+    </ol>
+  </section>
+
+  <blockquote class="pull">
+    <p>&ldquo;Official BLEU can sit at zero, while chrF remains small and sensitive to output length&hellip; current scores still say more about retrieval recipes and decoder fluency than about signed grammar.&rdquo;</p>
+    <footer>Sanjeet Singh et al., <em>Findings of the Shared Tasks at WSLP 2026</em> (EMNLP 2026)</footer>
+  </blockquote>
+
+  <!-- SOURCES -->
+  <section class="sec-s">
+    <h2>Sources &amp; Primary Literature</h2>
+    <ol class="sources">
+      <li>Wu et al. (2026). <a href="https://arxiv.org/abs/2605.20588" target="_blank" rel="noopener noreferrer">Direct Translation between Sign Languages</a>. arXiv:2605.20588.</li>
+      <li>Anonymous (Sep 2026). <a href="https://arxiv.org/html/2609.35608v1" target="_blank" rel="noopener noreferrer">Simultaneous Translation between Sign Languages</a>. arXiv:2609.35608v1.</li>
+      <li>Inan et al. (2025). <a href="https://aclanthology.org/2025.naacl-long.202/" target="_blank" rel="noopener noreferrer">How to Align Multiple Signed Language Corpora for Better Sign-to-Sign Translations?</a> NAACL 2025.</li>
+      <li>Kumar et al. (2025). <a href="https://www.researchgate.net/publication/394336016_Enhanced_Sign_Language_Translation_between_American_Sign_Language_and_Indian_Sign_Language_Using_LLMs" target="_blank" rel="noopener noreferrer">Enhanced Sign Language Translation Between ASL and ISL Using LLMs</a>. IEEE Access, Vol. 13.</li>
+      <li>Elaswad &amp; Saqr (2026). <a href="https://aclanthology.org/2026.wslp-1.22/" target="_blank" rel="noopener noreferrer">Articulator-Level Cross-Lingual Transfer in Sign Language Translation</a>. ACL WSLP 2026.</li>
+      <li>WSLP 2026 Proceedings (EMNLP 2026): <a href="https://aclanthology.org/events/wslp-2026/" target="_blank" rel="noopener noreferrer">ISLiM, Peng et al., Lanza, Shared Task Findings</a>. ACL Anthology.</li>
+      <li>WSLP 2025 Proceedings (IJCNLP-AACL 2025): <a href="https://aclanthology.org/volumes/2025.wslp-main/" target="_blank" rel="noopener noreferrer">SpaMo-OF, Dal Bianco et al., ISL-FS</a>. ACL Anthology.</li>
+      <li>VTaMo (Jul 2026). <a href="https://arxiv.org/html/2607.09126v1" target="_blank" rel="noopener noreferrer">Gloss-Free RGB Video-Text Alignment for SLT</a>. arXiv:2607.09126v1.</li>
+      <li>Li et al. (2025). <a href="https://arxiv.org/abs/2501.15187" target="_blank" rel="noopener noreferrer">Uni-Sign: Toward Unified Sign Language Understanding at Scale</a>. ICLR 2025.</li>
+      <li>Tanzer &amp; Zhang (2024/2025). <a href="https://arxiv.org/html/2407.11144v1" target="_blank" rel="noopener noreferrer">YouTube-SL-25: A Large-Scale, Open-Domain Multilingual SL Corpus</a>. ICLR 2025.</li>
+      <li>Hwang et al. (2025). <a href="https://arxiv.org/html/2408.10593v2" target="_blank" rel="noopener noreferrer">SpaMo: Spatial Configurations and Motion Dynamics with LLMs</a>. NAACL 2025.</li>
+      <li>SignClip (Sep 2025). <a href="https://arxiv.org/html/2509.10266v1" target="_blank" rel="noopener noreferrer">Leveraging Mouthing Cues for Sign Language Translation</a>. arXiv:2509.10266v1.</li>
+      <li>IJCAI 2026. <a href="https://ijcai.org/proceedings/2026/823" target="_blank" rel="noopener noreferrer">A Gloss-Driven Indian Sign Language Production System Using Sign-Pose-VQ-VAE</a>.</li>
+      <li>Liu et al. (2026). <a href="https://openaccess.thecvf.com/content/CVPR2026/papers/Liu_SignPR_A_Progressive_Vector-Quantized_Diffusion_Framework_for_Sign_Language_Production_CVPR_2026_paper.pdf" target="_blank" rel="noopener noreferrer">SignPR: Progressive VQ-Diffusion for SLP</a>. CVPR 2026.</li>
+      <li>Ivashechkin, Mendez, Bowden (2025). <a href="https://arxiv.org/abs/2505.02108" target="_blank" rel="noopener noreferrer">SignSplat: Rendering Sign Language via Gaussian Splatting</a>. arXiv:2505.02108.</li>
+      <li>arXiv:2606.01643v2 (Nov 2026). <a href="https://arxiv.org/html/2606.01643v2" target="_blank" rel="noopener noreferrer">Conditional Collapse in Sign Language Production: A Diagnostic</a>.</li>
+      <li>Zuo, Wei, Mak (2024). <a href="https://arxiv.org/html/2401.05336v2" target="_blank" rel="noopener noreferrer">Towards Online Continuous Sign Language Recognition and Translation</a>. EMNLP 2024.</li>
+      <li>arXiv:2604.24609v1 (2026). <a href="https://arxiv.org/html/2604.24609v1" target="_blank" rel="noopener noreferrer">Evaluation of Pose Estimation Systems for Sign Language Translation</a>.</li>
+      <li>Joshi et al. (2024). <a href="https://exploration-lab.github.io/iSign/" target="_blank" rel="noopener noreferrer">iSign: A Benchmark for Indian Sign Language Processing</a>. ACL Findings 2024.</li>
+      <li>ISL-Connect (Dec 2026). <a href="https://arxiv.org/html/2612.32802" target="_blank" rel="noopener noreferrer">Free-Living Indian Sign Language Dataset</a>. BITS Pilani Goa &amp; Georgia Tech.</li>
+      <li>Sincan, Camgoz, Bowden (2023). <a href="https://arxiv.org/abs/2308.09622" target="_blank" rel="noopener noreferrer">Is Context All You Need? Scaling Neural SLT (BOBSL)</a>. ICCVW 2023.</li>
+      <li>Bragg et al. (2023). <a href="https://danibragg.com/papers/Automatic_Sign_Language_Translation_Perspectives.pdf" target="_blank" rel="noopener noreferrer">Automatic Sign Language Translation: Deaf Community Perspectives</a>. ACM ASSETS 2023.</li>
+      <li>De Meulder (2025). <a href="https://www.researchgate.net/publication/391462222_Deaf_in_AI_AI_language_technologies_and_the_erosion_of_linguistic_rights" target="_blank" rel="noopener noreferrer">Deaf in AI: AI Language Technologies and the Erosion of Linguistic Rights</a>.</li>
+      <li>Google SignGemma Status: <a href="https://multilingual.com/google-signgemma-on-device-asl-translation/" target="_blank" rel="noopener noreferrer">MultiLingual (May 2025)</a> &amp; <a href="https://discuss.ai.google.dev/t/signgemma-release-date/113794" target="_blank" rel="noopener noreferrer">Google AI Developers Forum (2026)</a>.</li>
+    </ol>
+  </section>
+
+</main>
+</body>
+</html>

@@ -78,19 +78,28 @@ def augment_pose_sequence(seq: np.ndarray, rng: np.random.Generator) -> np.ndarr
     return x.astype(np.float32, copy=False)
 
 
+def append_temporal_velocity(seq: np.ndarray) -> np.ndarray:
+    """Concatenate first-order temporal velocity dx[t] = x[t] - x[t-1] along feature axis."""
+    vel = np.zeros_like(seq, dtype=np.float32)
+    vel[1:] = seq[1:] - seq[:-1]
+    return np.concatenate([seq, vel], axis=-1).astype(np.float32, copy=False)
+
+
 class PoseSequenceDataset(Dataset):
-    """Loads (30, D) float32 pose tensors with optional train-only augmentation."""
+    """Loads (30, D) float32 pose tensors with optional train-only augmentation & velocity."""
 
     def __init__(
         self,
         samples: np.ndarray,
         labels: np.ndarray,
         augment: bool = False,
+        use_velocity: bool = False,
         seed: int = 42,
     ) -> None:
         self.samples = samples.astype(np.float32, copy=False)
         self.labels = labels.astype(np.int64, copy=False)
         self.augment = augment
+        self.use_velocity = use_velocity
         self.rng = np.random.default_rng(seed)
 
     def __len__(self) -> int:
@@ -100,6 +109,8 @@ class PoseSequenceDataset(Dataset):
         x = self.samples[idx]
         if self.augment:
             x = augment_pose_sequence(x, self.rng)
+        if self.use_velocity:
+            x = append_temporal_velocity(x)
         return torch.from_numpy(x), torch.tensor(self.labels[idx], dtype=torch.long)
 
 
@@ -342,6 +353,17 @@ def main() -> None:
     parser.add_argument("--lang", choices=["asl", "isl"], required=True)
     parser.add_argument("--mode", choices=["full", "hands"], required=True)
     parser.add_argument("--dummy", action="store_true", help="Dry-run on synthetic (30, D) tensors.")
+    parser.add_argument(
+        "--use-velocity",
+        action="store_true",
+        help="Concatenate first-order temporal velocity dx[t] = x[t] - x[t-1] (D -> 2*D).",
+    )
+    parser.add_argument(
+        "--init-from",
+        type=Path,
+        default=None,
+        help="Initialize encoder weights from a pretrained checkpoint (skipping final classifier head).",
+    )
     parser.add_argument("--epochs", type=int, default=80)
     parser.add_argument("--batch_size", type=int, default=32)
     parser.add_argument("--lr", type=float, default=1e-3)
@@ -356,7 +378,15 @@ def main() -> None:
     concept_map = load_concept_map(args.config)
     num_classes = len(concept_map)
     glosses = [c["gloss"] for c in concept_map]
-    input_dim = MODE_TO_DIM[args.mode]
+    base_dim = MODE_TO_DIM[args.mode]
+    input_dim = base_dim * 2 if args.use_velocity else base_dim
+
+    suffix = ""
+    if args.use_velocity:
+        suffix += "_vel"
+    if args.init_from is not None:
+        suffix += "_transfer"
+    run_key = f"{args.lang}_{args.mode}{suffix}"
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     if device.type == "cuda":
@@ -366,14 +396,15 @@ def main() -> None:
         gpu_name = "CPU"
 
     print(
-        f"=== PoseBiLSTM Training | lang={args.lang.upper()} | mode={args.mode} (D={input_dim}) "
-        f"| classes={num_classes} | dummy={args.dummy} | device={device} ({gpu_name}) ==="
+        f"=== PoseBiLSTM Training | run={run_key} | lang={args.lang.upper()} | mode={args.mode} "
+        f"(D={input_dim}, vel={args.use_velocity}) | classes={num_classes} | dummy={args.dummy} "
+        f"| device={device} ({gpu_name}) ==="
     )
 
     if args.dummy:
         x_train, y_train, x_test, y_test = build_dummy_data(
             num_classes=num_classes,
-            input_dim=input_dim,
+            input_dim=base_dim,
             train_per_class=8,
             test_per_class=2,
             seed=args.seed,
@@ -382,8 +413,12 @@ def main() -> None:
     else:
         x_train, y_train, x_test, y_test = load_real_data(args.lang, args.mode, concept_map)
 
-    train_ds = PoseSequenceDataset(x_train, y_train, augment=True, seed=args.seed)
-    test_ds = PoseSequenceDataset(x_test, y_test, augment=False, seed=args.seed + 1)
+    train_ds = PoseSequenceDataset(
+        x_train, y_train, augment=True, use_velocity=args.use_velocity, seed=args.seed
+    )
+    test_ds = PoseSequenceDataset(
+        x_test, y_test, augment=False, use_velocity=args.use_velocity, seed=args.seed + 1
+    )
 
     train_loader = DataLoader(
         train_ds,
@@ -401,13 +436,33 @@ def main() -> None:
     )
 
     model = PoseBiLSTM(input_dim=input_dim, num_classes=num_classes).to(device)
+    if args.init_from is not None:
+        if not args.init_from.exists():
+            raise FileNotFoundError(f"Pretrained checkpoint not found: {args.init_from}")
+        pre_ckpt = torch.load(args.init_from, map_location=device, weights_only=False)
+        pre_state = pre_ckpt["model_state_dict"]
+        cur_state = model.state_dict()
+        loaded_keys, skipped_keys = [], []
+        for k, v in pre_state.items():
+            # Skip final classification head (classifier.3.*) and any mismatched shapes
+            if k.startswith("classifier.3.") or k not in cur_state or cur_state[k].shape != v.shape:
+                skipped_keys.append(k)
+            else:
+                cur_state[k] = v
+                loaded_keys.append(k)
+        model.load_state_dict(cur_state)
+        print(
+            f"Initialized from {args.init_from}: loaded {len(loaded_keys)} encoder tensors, "
+            f"skipped {len(skipped_keys)} ({skipped_keys})."
+        )
+
     criterion = nn.CrossEntropyLoss(label_smoothing=args.label_smoothing)
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=max(1, args.epochs))
 
-    ckpt_path = Path("checkpoints") / f"{args.lang}_{args.mode}.pt"
+    ckpt_path = Path("checkpoints") / f"{run_key}.pt"
     ckpt_path.parent.mkdir(parents=True, exist_ok=True)
-    plot_path = Path("results/plots") / f"cm_{args.lang}_{args.mode}.png"
+    plot_path = Path("results/plots") / f"cm_{run_key}.png"
     metrics_path = Path("results/recognition_metrics.json")
 
     best_f1 = -1.0
@@ -456,6 +511,8 @@ def main() -> None:
                     "lang": args.lang,
                     "mode": args.mode,
                     "input_dim": input_dim,
+                    "use_velocity": args.use_velocity,
+                    "init_from": str(args.init_from).replace("\\", "/") if args.init_from else None,
                     "num_classes": num_classes,
                     "glosses": glosses,
                     "best_epoch": best_epoch,
@@ -490,9 +547,8 @@ def main() -> None:
         torch.cuda.max_memory_reserved(device) / (1024 ** 2) if device.type == "cuda" else 0.0
     )
 
-    run_key = f"{args.lang}_{args.mode}"
     title = (
-        f"Confusion Matrix: {args.lang.upper()} ({args.mode}, D={input_dim})"
+        f"Confusion Matrix: {run_key.upper()} (D={input_dim})"
         f"{' [DUMMY]' if args.dummy else ''}\n"
         f"Top-1: {best_eval['top1_acc']*100:.2f}% | Top-5: {best_eval['top5_acc']*100:.2f}% | "
         f"Macro-F1: {best_eval['macro_f1']:.4f}"
@@ -509,6 +565,8 @@ def main() -> None:
         "lang": args.lang,
         "mode": args.mode,
         "input_dim": input_dim,
+        "use_velocity": args.use_velocity,
+        "init_from": str(args.init_from).replace("\\", "/") if args.init_from else None,
         "num_classes": num_classes,
         "dummy": args.dummy,
         "best_epoch": best_epoch,

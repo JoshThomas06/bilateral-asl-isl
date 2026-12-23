@@ -66,5 +66,43 @@
     "train_seconds": 11.29,
     "checkpoint": "checkpoints/asl_hands.pt",
     "confusion_matrix_plot": "results/plots/cm_asl_hands.png"
+  },
+  "asl_hands_vel": {
+    "lang": "asl",
+    "mode": "hands",
+    "input_dim": 252,
+    "use_velocity": true,
+    "init_from": null,
+    "num_classes": 50,
+    "dummy": false,
+    "best_epoch": 73,
+    "epochs_requested": 100,
+    "top1_acc": 0.5488,
+    "top5_acc": 0.7683,
+    "macro_f1": 0.5194,
+    "peak_vram_allocated_mb": 94.58,
+    "peak_vram_reserved_mb": 146.0,
+    "train_seconds": 18.05,
+    "checkpoint": "checkpoints/asl_hands_vel.pt",
+    "confusion_matrix_plot": "results/plots/cm_asl_hands_vel.png"
+  },
+  "asl_full_transfer": {
+    "lang": "asl",
+    "mode": "full",
+    "input_dim": 255,
+    "use_velocity": false,
+    "init_from": "checkpoints/isl_full.pt",
+    "num_classes": 50,
+    "dummy": false,
+    "best_epoch": 34,
+    "epochs_requested": 100,
+    "top1_acc": 0.5,
+    "top5_acc": 0.8293,
+    "macro_f1": 0.4353,
+    "peak_vram_allocated_mb": 97.39,
+    "peak_vram_reserved_mb": 146.0,
+    "train_seconds": 11.1,
+    "checkpoint": "checkpoints/asl_full_transfer.pt",
+    "confusion_matrix_plot": "results/plots/cm_asl_full_transfer.png"
   }
 }

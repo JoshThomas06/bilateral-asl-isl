@@ -1,0 +1,352 @@
+[
+  {
+    "concept_id": 0,
+    "gloss": "BAD",
+    "pos_tag": "ADJ",
+    "isl_folder": "bad",
+    "asl_folder": "bad"
+  },
+  {
+    "concept_id": 1,
+    "gloss": "BIG",
+    "pos_tag": "ADJ",
+    "isl_folder": "big_large",
+    "asl_folder": "big_large"
+  },
+  {
+    "concept_id": 2,
+    "gloss": "BIRD",
+    "pos_tag": "NOUN",
+    "isl_folder": "bird",
+    "asl_folder": "bird"
+  },
+  {
+    "concept_id": 3,
+    "gloss": "BLACK",
+    "pos_tag": "ADJ",
+    "isl_folder": "black",
+    "asl_folder": "black"
+  },
+  {
+    "concept_id": 4,
+    "gloss": "BOOK",
+    "pos_tag": "NOUN",
+    "isl_folder": "book",
+    "asl_folder": "book"
+  },
+  {
+    "concept_id": 5,
+    "gloss": "BOY",
+    "pos_tag": "NOUN",
+    "isl_folder": "boy",
+    "asl_folder": "boy"
+  },
+  {
+    "concept_id": 6,
+    "gloss": "BROTHER",
+    "pos_tag": "NOUN",
+    "isl_folder": "brother",
+    "asl_folder": "brother"
+  },
+  {
+    "concept_id": 7,
+    "gloss": "CAR",
+    "pos_tag": "NOUN",
+    "isl_folder": "car",
+    "asl_folder": "car"
+  },
+  {
+    "concept_id": 8,
+    "gloss": "CELL_PHONE",
+    "pos_tag": "NOUN",
+    "isl_folder": "cell_phone",
+    "asl_folder": "cell_phone"
+  },
+  {
+    "concept_id": 9,
+    "gloss": "COW",
+    "pos_tag": "NOUN",
+    "isl_folder": "cow",
+    "asl_folder": "cow"
+  },
+  {
+    "concept_id": 10,
+    "gloss": "DOCTOR",
+    "pos_tag": "NOUN",
+    "isl_folder": "doctor",
+    "asl_folder": "doctor"
+  },
+  {
+    "concept_id": 11,
+    "gloss": "DOG",
+    "pos_tag": "NOUN",
+    "isl_folder": "dog",
+    "asl_folder": "dog"
+  },
+  {
+    "concept_id": 12,
+    "gloss": "DOOR",
+    "pos_tag": "NOUN",
+    "isl_folder": "door",
+    "asl_folder": "door"
+  },
+  {
+    "concept_id": 13,
+    "gloss": "DREAM",
+    "pos_tag": "VERB",
+    "isl_folder": "dream",
+    "asl_folder": "dream"
+  },
+  {
+    "concept_id": 14,
+    "gloss": "DRY",
+    "pos_tag": "ADJ",
+    "isl_folder": "dry",
+    "asl_folder": "dry"
+  },
+  {
+    "concept_id": 15,
+    "gloss": "FALL",
+    "pos_tag": "NOUN",
+    "isl_folder": "fall",
+    "asl_folder": "fall"
+  },
+  {
+    "concept_id": 16,
+    "gloss": "FAMILY",
+    "pos_tag": "NOUN",
+    "isl_folder": "family",
+    "asl_folder": "family"
+  },
+  {
+    "concept_id": 17,
+    "gloss": "FATHER",
+    "pos_tag": "NOUN",
+    "isl_folder": "father",
+    "asl_folder": "father"
+  },
+  {
+    "concept_id": 18,
+    "gloss": "FRIEND",
+    "pos_tag": "NOUN",
+    "isl_folder": "friend",
+    "asl_folder": "friend"
+  },
+  {
+    "concept_id": 19,
+    "gloss": "GIRL",
+    "pos_tag": "NOUN",
+    "isl_folder": "girl",
+    "asl_folder": "girl"
+  },
+  {
+    "concept_id": 20,
+    "gloss": "GOOD",
+    "pos_tag": "ADJ",
+    "isl_folder": "good",
+    "asl_folder": "good"
+  },
+  {
+    "concept_id": 21,
+    "gloss": "HAPPY",
+    "pos_tag": "ADJ",
+    "isl_folder": "happy",
+    "asl_folder": "happy"
+  },
+  {
+    "concept_id": 22,
+    "gloss": "HAT",
+    "pos_tag": "NOUN",
+    "isl_folder": "hat",
+    "asl_folder": "hat"
+  },
+  {
+    "concept_id": 23,
+    "gloss": "HOT",
+    "pos_tag": "ADJ",
+    "isl_folder": "hot",
+    "asl_folder": "hot"
+  },
+  {
+    "concept_id": 24,
+    "gloss": "HOUSE",
+    "pos_tag": "NOUN",
+    "isl_folder": "house",
+    "asl_folder": "house"
+  },
+  {
+    "concept_id": 25,
+    "gloss": "LOCK",
+    "pos_tag": "VERB",
+    "isl_folder": "lock",
+    "asl_folder": "lock"
+  },
+  {
+    "concept_id": 26,
+    "gloss": "LOUD",
+    "pos_tag": "ADJ",
+    "isl_folder": "loud",
+    "asl_folder": "loud"
+  },
+  {
+    "concept_id": 27,
+    "gloss": "MONDAY",
+    "pos_tag": "NOUN",
+    "isl_folder": "monday",
+    "asl_folder": "monday"
+  },
+  {
+    "concept_id": 28,
+    "gloss": "MONEY",
+    "pos_tag": "NOUN",
+    "isl_folder": "money",
+    "asl_folder": "money"
+  },
+  {
+    "concept_id": 29,
+    "gloss": "NEW",
+    "pos_tag": "ADJ",
+    "isl_folder": "new",
+    "asl_folder": "new"
+  },
+  {
+    "concept_id": 30,
+    "gloss": "PAINT",
+    "pos_tag": "VERB",
+    "isl_folder": "paint",
+    "asl_folder": "paint"
+  },
+  {
+    "concept_id": 31,
+    "gloss": "QUIET",
+    "pos_tag": "ADJ",
+    "isl_folder": "quiet",
+    "asl_folder": "quiet"
+  },
+  {
+    "concept_id": 32,
+    "gloss": "RED",
+    "pos_tag": "ADJ",
+    "isl_folder": "red",
+    "asl_folder": "red"
+  },
+  {
+    "concept_id": 33,
+    "gloss": "SCHOOL",
+    "pos_tag": "NOUN",
+    "isl_folder": "school",
+    "asl_folder": "school"
+  },
+  {
+    "concept_id": 34,
+    "gloss": "SHE",
+    "pos_tag": "PRON",
+    "isl_folder": "she",
+    "asl_folder": "she"
+  },
+  {
+    "concept_id": 35,
+    "gloss": "SHOES",
+    "pos_tag": "NOUN",
+    "isl_folder": "shoes",
+    "asl_folder": "shoes"
+  },
+  {
+    "concept_id": 36,
+    "gloss": "SHORT",
+    "pos_tag": "ADJ",
+    "isl_folder": "short",
+    "asl_folder": "short"
+  },
+  {
+    "concept_id": 37,
+    "gloss": "SIGN",
+    "pos_tag": "VERB",
+    "isl_folder": "sign",
+    "asl_folder": "sign"
+  },
+  {
+    "concept_id": 38,
+    "gloss": "SMALL",
+    "pos_tag": "ADJ",
+    "isl_folder": "small_little",
+    "asl_folder": "small_little"
+  },
+  {
+    "concept_id": 39,
+    "gloss": "STORE",
+    "pos_tag": "NOUN",
+    "isl_folder": "store_or_shop",
+    "asl_folder": "store_or_shop"
+  },
+  {
+    "concept_id": 40,
+    "gloss": "SUMMER",
+    "pos_tag": "NOUN",
+    "isl_folder": "summer",
+    "asl_folder": "summer"
+  },
+  {
+    "concept_id": 41,
+    "gloss": "T_SHIRT",
+    "pos_tag": "NOUN",
+    "isl_folder": "t_shirt",
+    "asl_folder": "t_shirt"
+  },
+  {
+    "concept_id": 42,
+    "gloss": "TEACHER",
+    "pos_tag": "NOUN",
+    "isl_folder": "teacher",
+    "asl_folder": "teacher"
+  },
+  {
+    "concept_id": 43,
+    "gloss": "THANK_YOU",
+    "pos_tag": "INTJ",
+    "isl_folder": "thank_you",
+    "asl_folder": "thank_you"
+  },
+  {
+    "concept_id": 44,
+    "gloss": "TIME",
+    "pos_tag": "NOUN",
+    "isl_folder": "time",
+    "asl_folder": "time"
+  },
+  {
+    "concept_id": 45,
+    "gloss": "WE",
+    "pos_tag": "PRON",
+    "isl_folder": "we",
+    "asl_folder": "we"
+  },
+  {
+    "concept_id": 46,
+    "gloss": "WHITE",
+    "pos_tag": "ADJ",
+    "isl_folder": "white",
+    "asl_folder": "white"
+  },
+  {
+    "concept_id": 47,
+    "gloss": "WINDOW",
+    "pos_tag": "NOUN",
+    "isl_folder": "window",
+    "asl_folder": "window"
+  },
+  {
+    "concept_id": 48,
+    "gloss": "YEAR",
+    "pos_tag": "NOUN",
+    "isl_folder": "year",
+    "asl_folder": "year"
+  },
+  {
+    "concept_id": 49,
+    "gloss": "YOU",
+    "pos_tag": "PRON",
+    "isl_folder": "you_plural",
+    "asl_folder": "you_plural"
+  }
+]

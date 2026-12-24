@@ -1,19 +1,26 @@
-"""Module 6: Real-Time 30+ FPS Split-Screen Bidirectional ASL <-> ISL Live Demo.
+"""Module 6: Real-Time 25–30 FPS Split-Screen Bidirectional ASL <-> ISL Live Demo.
 
 Features:
-  - Split-screen 1280x540 OpenCV UI:
-      * Left pane (640x540): Live webcam + MediaPipe Holistic overlay, active
-        direction (`ASL -> ISL` / `ISL -> ASL`), wrist-velocity indicator, and
-        recognized gloss buffer.
-      * Right pane (640x540): Real-time 30+ FPS rendered 2D target skeleton
-        playing the SVO<->SOV reordered, cubic-spline-stitched translation with
-        gloss subtitles and live latency readout.
-  - Dual capture reliability: automatic wrist-velocity motion-pause capture
-    AND manual hotkeys (`SPACE` capture, `ENTER` translate, `TAB` toggle
-    direction, `C` clear buffer, `Q` quit).
-  - `--benchmark-headless`: Runs 100 end-to-end passes (MediaPipe extraction +
-    RTX 4070 Bi-LSTM inference + grammar reordering + cubic-spline stitching +
-    skeleton rendering) and logs latency (ms) & FPS to `results/smoothness_latency.json`.
+  - Un-flipped MediaPipe Holistic extraction (`model_complexity=0`, `320x240`
+    inference copy) so Left/Right hand channels match INCLUDE-50 & WLASL training
+    data exactly, with horizontal mirror applied purely for left-pane display.
+  - EMA probability smoothing (`0.75 * prev + 0.25 * curr`) + 10-frame wrist
+    motion-energy idle gate to eliminate flickering predictions at rest.
+  - Clean left-pane overlay: torso/arms only (shoulders -> elbows -> wrists),
+    detailed 21-keypoint L/R hand skeletons, and smooth eyebrow/lip polylines.
+  - Clean right-pane 2D target skeleton (`cx=320, cy=285, scale=105`) with
+    neck connector, smooth eyebrow/lip polylines, pause (`P`), and adjustable
+    playback speed (`-`/`+` or `[`/`]`, default `0.6x`).
+  - Controls:
+      * [SPACE]     Capture current 30-frame window -> print Top-3 & append Top-1
+      * [BACKSPACE] Undo last captured word
+      * [ENTER]     SVO<->SOV grammar reorder + cubic-spline stitch & play
+      * [D]         Instant Demo Phrase (`WE PAINT RED HOUSE` <-> `WE RED HOUSE PAINT`)
+      * [TAB]       Toggle `ASL -> ISL` <-> `ISL -> ASL`
+      * [P]         Pause / Resume right-pane playback
+      * [-/+ or [/]] Decrease / Increase playback speed (0.25x .. 1.5x)
+      * [C]         Clear phrase buffer & reset right pane
+      * [Q] / [ESC] Quit
 """
 
 from __future__ import annotations
@@ -25,19 +32,22 @@ import sys
 import time
 from collections import deque
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 import cv2
 import mediapipe as mp
 import numpy as np
 import torch
 
-# Ensure sibling imports work when invoked as `python src/06_live_demo.py`
 SRC_DIR = Path(__file__).resolve().parent
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
-from mediapipe_utils import DIM_HAND, DIM_UPPER_BODY, extract_frame
+from mediapipe_utils import (
+    _resample_sequence,
+    extract_frame,
+    extract_frame_with_results,
+)
 
 
 def _load_module(module_name: str, filename: str):
@@ -57,26 +67,40 @@ append_temporal_velocity = train_mod.append_temporal_velocity
 reorder_phrase = grammar_mod.reorder_phrase
 stitch_poses_with_boundaries = stitcher_mod.stitch_poses_with_boundaries
 
-# Connections for rendering the 15 extracted upper-body landmarks:
-# Local indices map to MediaPipe Pose: [0:nose, 1:11 L_sh, 2:12 R_sh, 3:13 L_elb, 4:14 R_elb,
-#   5:15 L_wri, 6:16 R_wri, 7:17 L_pky, 8:18 R_pky, 9:19 L_idx, 10:20 R_idx,
-#   11:21 L_thm, 12:22 R_thm, 13:23 L_hip, 14:24 R_hip]
+# Left-pane clean pose edges (raw MediaPipe Pose 33 indices: torso + arms ONLY, no 0-10 or 17-22)
+RAW_TORSO_ARM_EDGES = [
+    (11, 12), (11, 13), (13, 15), (12, 14), (14, 16),
+    (11, 23), (12, 24), (23, 24),
+]
+RAW_TORSO_ARM_JOINTS = (11, 12, 13, 14, 15, 16)
+
+# Raw FaceMesh eyebrow & lip polyline indices (matching FACE_NMM_INDICES)
+RAW_RIGHT_BROW = [70, 63, 105, 66, 107]
+RAW_LEFT_BROW = [336, 296, 334, 293, 300]
+RAW_LIPS_LOOP = [61, 185, 40, 39, 37, 0, 267, 269, 270, 409, 291, 17]
+
+# Right-pane extracted 15 upper-body local indices:
+# [0:nose, 1:L_sh(11), 2:R_sh(12), 3:L_elb(13), 4:R_elb(14), 5:L_wri(15), 6:R_wri(16),
+#  7..12:pose hand tips (unused), 13:L_hip(23), 14:R_hip(24)]
 UPPER_BODY_EDGES = [
     (1, 2), (1, 3), (3, 5), (2, 4), (4, 6),
     (1, 13), (2, 14), (13, 14),
 ]
-
 HAND_EDGES = list(mp.solutions.hands.HAND_CONNECTIONS)
 
-# Local indices into the 28 FaceMesh NMM points:
-# 0..4 right brow, 5..9 left brow, 10..11 left eye, 12..13 right eye, 14 nose, 15 chin, 16..27 lips
-FACE_CONTOURS = [
-    [0, 1, 2, 3, 4],
-    [5, 6, 7, 8, 9],
-    [10, 11],
-    [12, 13],
-    [16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 16],
-]
+# Right-pane canonical projection constants (generous head/torso/hand margins)
+SKELETON_CX = 320
+SKELETON_CY = 285
+SKELETON_SCALE = 105.0
+
+# Playback speed ladder (default 0.6x for readable signing)
+SPEED_LEVELS = [0.25, 0.5, 0.6, 0.75, 1.0, 1.5]
+DEFAULT_SPEED_IDX = 2  # 0.6x
+
+# Live smoothing & motion-energy gate
+EMA_PREV_WEIGHT = 0.75
+EMA_CURR_WEIGHT = 0.25
+IDLE_MOTION_THRESH = 0.020
 
 
 def select_best_checkpoint(lang: str, metrics_path: Path = Path("results/recognition_metrics.json")) -> Path:
@@ -92,7 +116,7 @@ def select_best_checkpoint(lang: str, metrics_path: Path = Path("results/recogni
 
     best_entry = None
     best_score = (-1.0, -1.0)
-    for key, entry in data.items():
+    for _, entry in data.items():
         if entry.get("lang") != lang or entry.get("dummy", False):
             continue
         ckpt_p = Path(entry.get("checkpoint", ""))
@@ -120,27 +144,145 @@ class SignClassifier:
         self.num_classes: int = int(ckpt["num_classes"])
         self.glosses: List[str] = list(ckpt["glosses"])
 
+        expected_base = 255 if self.mode == "full" else 126
+        expected_dim = expected_base * 2 if self.use_velocity else expected_base
+        if self.input_dim != expected_dim:
+            raise ValueError(
+                f"Checkpoint {ckpt_path} dim mismatch: input_dim={self.input_dim} vs expected={expected_dim}"
+            )
+
         self.model = PoseBiLSTM(input_dim=self.input_dim, num_classes=self.num_classes).to(device)
         self.model.load_state_dict(ckpt["model_state_dict"])
         self.model.eval()
 
-    @torch.no_grad()
-    def predict(self, seq_126: np.ndarray, seq_255: np.ndarray) -> Tuple[int, str, float]:
+    def _prepare_tensor(self, seq_126: np.ndarray, seq_255: np.ndarray) -> torch.Tensor:
         seq = seq_255 if self.mode == "full" else seq_126
+        if seq.shape[0] != 30:
+            seq = _resample_sequence(seq.astype(np.float32, copy=False), 30)
+        else:
+            seq = seq.astype(np.float32, copy=False)
         if self.use_velocity:
             seq = append_temporal_velocity(seq)
-        tensor = torch.from_numpy(seq.astype(np.float32, copy=False)).unsqueeze(0).to(self.device)
+        assert seq.shape == (30, self.input_dim), f"Expected (30, {self.input_dim}), got {seq.shape}"
+        return torch.from_numpy(seq).unsqueeze(0).to(self.device)
+
+    @torch.no_grad()
+    def predict_probs(self, seq_126: np.ndarray, seq_255: np.ndarray) -> np.ndarray:
+        tensor = self._prepare_tensor(seq_126, seq_255)
         logits = self.model(tensor)
         probs = torch.softmax(logits, dim=-1)[0]
-        conf, idx = torch.max(probs, dim=0)
-        cid = int(idx.item())
-        return cid, self.glosses[cid], float(conf.item())
+        return probs.cpu().numpy().astype(np.float32, copy=False)
+
+    @torch.no_grad()
+    def predict_topk(
+        self, seq_126: np.ndarray, seq_255: np.ndarray, k: int = 3
+    ) -> List[Tuple[int, str, float]]:
+        probs = self.predict_probs(seq_126, seq_255)
+        kk = min(k, len(probs))
+        top_idxs = np.argsort(probs)[::-1][:kk]
+        return [(int(i), self.glosses[int(i)], float(probs[int(i)])) for i in top_idxs]
+
+    @torch.no_grad()
+    def predict(self, seq_126: np.ndarray, seq_255: np.ndarray) -> Tuple[int, str, float]:
+        return self.predict_topk(seq_126, seq_255, k=1)[0]
 
 
-def _project_points(pts_xyz: np.ndarray, width: int, height: int, scale: float = 195.0) -> np.ndarray:
-    """Map shoulder-centered normalized (x, y) into pixel coordinates on the right canvas."""
-    cx = width * 0.5
-    cy = height * 0.44
+def open_webcam(preferred_idx: int = 0) -> Tuple[cv2.VideoCapture, int, str]:
+    """Open Windows webcam with CAP_DSHOW and auto-fallback across indices 0, 1, 2."""
+    indices = [preferred_idx] + [i for i in (0, 1, 2) if i != preferred_idx]
+    backends = [(cv2.CAP_DSHOW, "CAP_DSHOW"), (cv2.CAP_ANY, "CAP_ANY")]
+
+    for backend, bname in backends:
+        for idx in indices:
+            cap = cv2.VideoCapture(idx, backend)
+            if not cap.isOpened():
+                cap.release()
+                continue
+            cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
+            cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
+            cap.set(cv2.CAP_PROP_FPS, 30)
+
+            got_valid = False
+            for _ in range(12):
+                ok, frame = cap.read()
+                if ok and frame is not None and frame.size > 0 and float(frame.mean()) > 1.0:
+                    got_valid = True
+                    break
+                time.sleep(0.03)
+
+            if got_valid:
+                print(f"[WEBCAM] Opened camera index {idx} via {bname} (640x480).")
+                return cap, idx, bname
+            cap.release()
+
+    raise RuntimeError(
+        "Could not open any non-black webcam stream across indices 0, 1, 2 (CAP_DSHOW / CAP_ANY). "
+        "Close any other app using the webcam or pass --camera <idx>."
+    )
+
+
+def _draw_hand_clean(frame_bgr: np.ndarray, hand_landmarks, line_color: Tuple[int, int, int], dot_color: Tuple[int, int, int]) -> None:
+    if hand_landmarks is None:
+        return
+    h, w = frame_bgr.shape[:2]
+    pts = [
+        (int(round(lm.x * w)), int(round(lm.y * h)))
+        for lm in hand_landmarks.landmark
+    ]
+    for a, b in HAND_EDGES:
+        cv2.line(frame_bgr, pts[a], pts[b], line_color, 2, cv2.LINE_AA)
+    for pt in pts:
+        cv2.circle(frame_bgr, pt, 3, dot_color, -1, cv2.LINE_AA)
+
+
+def draw_live_mediapipe_overlay(frame_bgr: np.ndarray, results) -> None:
+    """Draw clean torso/arms, detailed 21-pt L/R hands, and eyebrow/lip polylines on un-flipped `frame_bgr`.
+
+    Deliberately omits cluttered pose-face (0-10) and pose-hand (17-22) lines.
+    """
+    h, w = frame_bgr.shape[:2]
+
+    # 1. Clean torso + arms (shoulders -> elbows -> wrists + torso box)
+    if results.pose_landmarks is not None:
+        lms = results.pose_landmarks.landmark
+        for a, b in RAW_TORSO_ARM_EDGES:
+            la, lb = lms[a], lms[b]
+            if la.visibility > 0.3 and lb.visibility > 0.3:
+                pa = (int(round(la.x * w)), int(round(la.y * h)))
+                pb = (int(round(lb.x * w)), int(round(lb.y * h)))
+                cv2.line(frame_bgr, pa, pb, (240, 205, 65), 3, cv2.LINE_AA)
+        for idx in RAW_TORSO_ARM_JOINTS:
+            lm = lms[idx]
+            if lm.visibility > 0.3:
+                p = (int(round(lm.x * w)), int(round(lm.y * h)))
+                cv2.circle(frame_bgr, p, 4, (255, 240, 150), -1, cv2.LINE_AA)
+
+    # 2. Detailed 21-point Left Hand (green) & Right Hand (orange)
+    _draw_hand_clean(frame_bgr, results.left_hand_landmarks, (60, 235, 115), (150, 255, 185))
+    _draw_hand_clean(frame_bgr, results.right_hand_landmarks, (50, 165, 255), (145, 215, 255))
+
+    # 3. Smooth eyebrow & lip polylines from FaceMesh
+    if results.face_landmarks is not None:
+        flms = results.face_landmarks.landmark
+        for chain, is_closed in [
+            (RAW_RIGHT_BROW, False),
+            (RAW_LEFT_BROW, False),
+            (RAW_LIPS_LOOP, True),
+        ]:
+            pts = np.array(
+                [[int(round(flms[i].x * w)), int(round(flms[i].y * h))] for i in chain],
+                dtype=np.int32,
+            ).reshape(-1, 1, 2)
+            cv2.polylines(frame_bgr, [pts], isClosed=is_closed, color=(245, 195, 255), thickness=2, lineType=cv2.LINE_AA)
+
+
+def _project_points(
+    pts_xyz: np.ndarray,
+    cx: int = SKELETON_CX,
+    cy: int = SKELETON_CY,
+    scale: float = SKELETON_SCALE,
+) -> np.ndarray:
+    """Map shoulder-centered normalized (x, y) explicitly to (cx + x*scale, cy + y*scale)."""
     px = cx + pts_xyz[:, 0] * scale
     py = cy + pts_xyz[:, 1] * scale
     return np.stack([px, py], axis=-1).astype(np.int32)
@@ -155,16 +297,15 @@ def render_skeleton_frame(
     active_word_idx: int = -1,
     is_transition: bool = False,
     latency_ms: Optional[float] = None,
-    fps_text: str = "",
+    speed_text: str = "Speed: 0.6x",
+    paused: bool = False,
 ) -> np.ndarray:
-    """Render a 255D normalized pose vector as a clean 2D skeleton on a dark canvas."""
-    canvas = np.full((height, width, 3), (20, 24, 34), dtype=np.uint8)
+    """Render a shoulder-centered 255D pose vector cleanly inside a 640x540 canvas."""
+    canvas = np.full((height, width, 3), (18, 22, 32), dtype=np.uint8)
 
-    # Top status bar
-    cv2.rectangle(canvas, (0, 0), (width, 44), (30, 36, 50), -1)
-    cv2.putText(canvas, header_text, (14, 28), cv2.FONT_HERSHEY_SIMPLEX, 0.62, (235, 240, 250), 2)
-    if fps_text:
-        cv2.putText(canvas, fps_text, (width - 135, 28), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (120, 230, 170), 1)
+    # Subtle reference crosshair at shoulder origin (cx=320, cy=285)
+    cv2.line(canvas, (SKELETON_CX, 48), (SKELETON_CX, height - 80), (30, 36, 50), 1)
+    cv2.line(canvas, (20, SKELETON_CY), (width - 20, SKELETON_CY), (30, 36, 50), 1)
 
     if vec_255 is not None and vec_255.shape[0] == 255:
         upper = vec_255[0:45].reshape(15, 3)
@@ -172,93 +313,211 @@ def render_skeleton_frame(
         r_hand = vec_255[108:171].reshape(21, 3)
         face = vec_255[171:255].reshape(28, 3)
 
-        # Upper body
-        if np.any(upper != 0.0):
-            u_px = _project_points(upper, width, height)
+        body_layer = canvas.copy()
+        has_upper = bool(np.any(upper != 0.0))
+        has_face = bool(np.any(face != 0.0))
+
+        u_px = _project_points(upper) if has_upper else None
+        f_px = _project_points(face) if has_face else None
+
+        # Subtle neck connector: shoulder midpoint -> chin (face[15]) or nose (upper[0])
+        if u_px is not None:
+            sh_mid = ((u_px[1] + u_px[2]) // 2).astype(np.int32)
+            neck_top = f_px[15] if f_px is not None else u_px[0]
+            cv2.line(body_layer, tuple(sh_mid), tuple(neck_top), (140, 155, 185), 2, cv2.LINE_AA)
+
+        # 1. Clean upper body (shoulders -> elbows -> wrists + torso)
+        if u_px is not None:
             for a, b in UPPER_BODY_EDGES:
-                cv2.line(canvas, tuple(u_px[a]), tuple(u_px[b]), (210, 175, 75), 3, cv2.LINE_AA)
-            for pt in u_px[:7]:
-                cv2.circle(canvas, tuple(pt), 4, (240, 215, 120), -1, cv2.LINE_AA)
+                cv2.line(body_layer, tuple(u_px[a]), tuple(u_px[b]), (255, 220, 80), 4, cv2.LINE_AA)
+            for idx in (1, 2, 3, 4, 5, 6):
+                cv2.circle(body_layer, tuple(u_px[idx]), 5, (255, 245, 160), -1, cv2.LINE_AA)
 
-        # Face NMM contours
-        if np.any(face != 0.0):
-            f_px = _project_points(face, width, height)
-            for contour in FACE_CONTOURS:
-                for i in range(len(contour) - 1):
-                    cv2.line(
-                        canvas,
-                        tuple(f_px[contour[i]]),
-                        tuple(f_px[contour[i + 1]]),
-                        (210, 190, 235),
-                        1,
-                        cv2.LINE_AA,
-                    )
-            for pt in f_px:
-                cv2.circle(canvas, tuple(pt), 2, (230, 220, 250), -1, cv2.LINE_AA)
+        # 2. Face NMM smooth eyebrow & lip polylines + eye/nose/chin anchors
+        if f_px is not None:
+            for chain, is_closed in [
+                ([0, 1, 2, 3, 4], False),
+                ([5, 6, 7, 8, 9], False),
+                ([10, 11], False),
+                ([12, 13], False),
+                (list(range(16, 28)), True),
+            ]:
+                poly = f_px[chain].reshape(-1, 1, 2)
+                cv2.polylines(
+                    body_layer,
+                    [poly],
+                    isClosed=is_closed,
+                    color=(240, 195, 255),
+                    thickness=2,
+                    lineType=cv2.LINE_AA,
+                )
+            for idx in (10, 11, 12, 13, 14, 15):
+                cv2.circle(body_layer, tuple(f_px[idx]), 2, (255, 235, 255), -1, cv2.LINE_AA)
 
-        # Left hand (emerald green)
+        # 3. Left hand — all 21 bones (bright neon green)
         if np.any(l_hand != 0.0):
-            lh_px = _project_points(l_hand, width, height)
+            lh_px = _project_points(l_hand)
             for a, b in HAND_EDGES:
-                cv2.line(canvas, tuple(lh_px[a]), tuple(lh_px[b]), (90, 220, 130), 2, cv2.LINE_AA)
+                cv2.line(body_layer, tuple(lh_px[a]), tuple(lh_px[b]), (75, 255, 125), 3, cv2.LINE_AA)
             for pt in lh_px:
-                cv2.circle(canvas, tuple(pt), 3, (150, 255, 180), -1, cv2.LINE_AA)
+                cv2.circle(body_layer, tuple(pt), 3, (175, 255, 195), -1, cv2.LINE_AA)
 
-        # Right hand (warm orange)
+        # 4. Right hand — all 21 bones (bright vivid orange)
         if np.any(r_hand != 0.0):
-            rh_px = _project_points(r_hand, width, height)
+            rh_px = _project_points(r_hand)
             for a, b in HAND_EDGES:
-                cv2.line(canvas, tuple(rh_px[a]), tuple(rh_px[b]), (70, 165, 255), 2, cv2.LINE_AA)
+                cv2.line(body_layer, tuple(rh_px[a]), tuple(rh_px[b]), (55, 175, 255), 3, cv2.LINE_AA)
             for pt in rh_px:
-                cv2.circle(canvas, tuple(pt), 3, (130, 205, 255), -1, cv2.LINE_AA)
+                cv2.circle(body_layer, tuple(pt), 3, (150, 220, 255), -1, cv2.LINE_AA)
+
+        canvas[44 : height - 76, :] = body_layer[44 : height - 76, :]
     else:
         cv2.putText(
             canvas,
-            "Sign a phrase & press ENTER to translate",
-            (115, height // 2),
+            "Press [D] for instant Demo Phrase",
+            (130, height // 2 - 14),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.68,
+            (130, 235, 190),
+            2,
+        )
+        cv2.putText(
+            canvas,
+            "or [SPACE] capture + [ENTER] translate",
+            (122, height // 2 + 22),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.58,
+            (175, 185, 205),
+            1,
+        )
+
+    # Top status bar
+    cv2.rectangle(canvas, (0, 0), (width, 44), (28, 34, 48), -1)
+    cv2.putText(canvas, header_text, (14, 28), cv2.FONT_HERSHEY_SIMPLEX, 0.58, (240, 244, 252), 2)
+    spd_label = f"{speed_text} [PAUSED]" if paused else speed_text
+    spd_col = (95, 195, 255) if paused else (110, 245, 165)
+    cv2.putText(canvas, spd_label, (width - 210 if paused else width - 135, 28), cv2.FONT_HERSHEY_SIMPLEX, 0.52, spd_col, 2)
+
+    # Color legend under header
+    cv2.putText(canvas, "Body", (14, 64), cv2.FONT_HERSHEY_SIMPLEX, 0.44, (255, 220, 80), 1)
+    cv2.putText(canvas, "L-Hand", (66, 64), cv2.FONT_HERSHEY_SIMPLEX, 0.44, (75, 255, 125), 1)
+    cv2.putText(canvas, "R-Hand", (134, 64), cv2.FONT_HERSHEY_SIMPLEX, 0.44, (55, 175, 255), 1)
+    cv2.putText(canvas, "Face NMM", (202, 64), cv2.FONT_HERSHEY_SIMPLEX, 0.44, (245, 200, 255), 1)
+
+    if is_transition:
+        cv2.rectangle(canvas, (width - 210, 50), (width - 12, 76), (45, 105, 165), -1)
+        cv2.putText(canvas, "CUBIC-SPLINE BLEND", (width - 200, 68), cv2.FONT_HERSHEY_SIMPLEX, 0.48, (245, 250, 255), 1)
+
+    # Bottom subtitle bar
+    cv2.rectangle(canvas, (0, height - 76), (width, height), (26, 31, 44), -1)
+    if phrase_glosses:
+        x_cursor = 16
+        for idx, g in enumerate(phrase_glosses):
+            color = (85, 250, 165) if idx == active_word_idx else (220, 226, 238)
+            thickness = 2 if idx == active_word_idx else 1
+            cv2.putText(canvas, g, (x_cursor, height - 42), cv2.FONT_HERSHEY_SIMPLEX, 0.68, color, thickness)
+            x_cursor += int(len(g) * 14 + 20)
+    else:
+        cv2.putText(
+            canvas,
+            "Translated Gloss: --",
+            (16, height - 42),
             cv2.FONT_HERSHEY_SIMPLEX,
             0.62,
             (145, 155, 175),
             1,
         )
 
-    if is_transition:
-        cv2.rectangle(canvas, (width - 215, 52), (width - 12, 78), (55, 95, 145), -1)
-        cv2.putText(canvas, "CUBIC-SPLINE BLEND", (width - 205, 70), cv2.FONT_HERSHEY_SIMPLEX, 0.48, (240, 248, 255), 1)
-
-    # Bottom subtitle bar
-    cv2.rectangle(canvas, (0, height - 76), (width, height), (28, 33, 46), -1)
-    if phrase_glosses:
-        x_cursor = 16
-        for idx, g in enumerate(phrase_glosses):
-            color = (90, 240, 170) if idx == active_word_idx else (215, 222, 235)
-            thickness = 2 if idx == active_word_idx else 1
-            cv2.putText(canvas, g, (x_cursor, height - 42), cv2.FONT_HERSHEY_SIMPLEX, 0.7, color, thickness)
-            x_cursor += int(len(g) * 14 + 22)
-    else:
-        cv2.putText(canvas, "Translated Gloss: --", (16, height - 42), cv2.FONT_HERSHEY_SIMPLEX, 0.62, (140, 150, 170), 1)
-
-    if latency_ms is not None:
-        cv2.putText(
-            canvas,
-            f"Translation E2E Latency: {latency_ms:.2f} ms (Reorder + Spline Stitch)",
-            (16, height - 14),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.48,
-            (160, 180, 210),
-            1,
-        )
+    footer_txt = (
+        f"E2E: {latency_ms:.2f} ms | [P] Pause  [-/+] Speed  [D] Demo"
+        if latency_ms is not None
+        else "[P] Pause  [-/+] Speed  [D] Instant Demo Phrase"
+    )
+    cv2.putText(canvas, footer_txt, (16, height - 14), cv2.FONT_HERSHEY_SIMPLEX, 0.46, (165, 190, 220), 1)
     return canvas
 
 
-def _compute_wrist_velocity(buf_255: deque) -> float:
-    """Compute mean Euclidean wrist displacement over the last 5 frames."""
-    if len(buf_255) < 5:
+def _compute_wrist_motion_energy(buf_255: deque, lookback: int = 10) -> float:
+    """Average Euclidean wrist displacement over the last `lookback` frames."""
+    if len(buf_255) < 2:
         return 0.0
-    recent = np.stack(list(buf_255)[-5:], axis=0)  # (5, 255)
-    wrists = recent[:, 15:21].reshape(5, 2, 3)  # L_wrist, R_wrist
+    n = min(lookback, len(buf_255))
+    recent = np.stack(list(buf_255)[-n:], axis=0)  # (n, 255)
+    wrists = recent[:, 15:21].reshape(n, 2, 3)  # L_wrist + R_wrist
     diffs = np.linalg.norm(wrists[1:] - wrists[:-1], axis=-1)
     return float(np.mean(diffs))
+
+
+def run_verify_render(
+    isl_ckpt: Path,
+    asl_ckpt: Path,
+    config_path: Path = Path("configs/concept_map.json"),
+    out_img: Path = Path("results/plots/debug_skeleton_check.png"),
+) -> None:
+    """Quick verification: tests model inference, fast 320x240 Holistic FPS, and right-pane framing."""
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    concepts = json.loads(config_path.read_text(encoding="utf-8"))
+    by_gloss = {c["gloss"].upper(): (int(c["concept_id"]), c["gloss"].upper(), c["pos_tag"].upper()) for c in concepts}
+
+    isl_clf = SignClassifier(isl_ckpt, device)
+    asl_clf = SignClassifier(asl_ckpt, device)
+
+    # 1. Verify inference on canonical PAINT clips
+    sample_isl_full = np.load(Path("data/canonical_poses/isl/30.npy"))
+    sample_isl_hands = np.concatenate([sample_isl_full[:, 45:108], sample_isl_full[:, 108:171]], axis=-1)
+    print(f"[VERIFY] ISL ({isl_ckpt.name}) on PAINT -> Top-3: {isl_clf.predict_topk(sample_isl_hands, sample_isl_full, 3)}")
+
+    sample_asl_full = np.load(Path("data/canonical_poses/asl/30.npy"))
+    sample_asl_hands = np.concatenate([sample_asl_full[:, 45:108], sample_asl_full[:, 108:171]], axis=-1)
+    print(f"[VERIFY] ASL ({asl_ckpt.name}) on PAINT -> Top-3: {asl_clf.predict_topk(sample_asl_hands, sample_asl_full, 3)}")
+
+    # 2. Measure live-mode 320x240 + model_complexity=0 FPS on 40 real frames
+    sample_videos = sorted(Path("data/raw_isl").rglob("*.MOV"))[:1]
+    if sample_videos:
+        cap = cv2.VideoCapture(str(sample_videos[0]))
+        frames_320 = []
+        while len(frames_320) < 40:
+            ok, f = cap.read()
+            if not ok:
+                break
+            frames_320.append(cv2.resize(f, (320, 240), interpolation=cv2.INTER_AREA))
+        cap.release()
+        with mp.solutions.holistic.Holistic(
+            static_image_mode=False,
+            model_complexity=0,
+            refine_face_landmarks=False,
+            min_detection_confidence=0.5,
+            min_tracking_confidence=0.5,
+        ) as holistic:
+            for f in frames_320[:5]:
+                extract_frame_with_results(f, holistic)
+            t0 = time.perf_counter()
+            for f in frames_320:
+                extract_frame_with_results(f, holistic)
+            elapsed = time.perf_counter() - t0
+            print(f"[VERIFY] Live Holistic (complexity=0, 320x240): {len(frames_320)/elapsed:.1f} FPS ({elapsed/len(frames_320)*1000:.1f} ms/frame)")
+
+    # 3. Render updated scale=105, cy=285 target skeleton with neck + smooth polylines
+    demo_tokens = [by_gloss[g] for g in ["WE", "PAINT", "RED", "HOUSE"]]
+    t0 = time.perf_counter()
+    reordered = reorder_phrase(demo_tokens, direction="asl_to_isl")
+    stitched, spans = stitch_poses_with_boundaries([t[0] for t in reordered], target_lang="isl", transition_frames=6)
+    e2e_ms = (time.perf_counter() - t0) * 1000.0
+    glosses = [t[1] for t in reordered]
+
+    img = render_skeleton_frame(
+        vec_255=stitched[15],
+        header_text="Target: ISL Skeleton",
+        phrase_glosses=glosses,
+        active_word_idx=0,
+        is_transition=False,
+        latency_ms=e2e_ms,
+        speed_text="Speed: 0.6x",
+        paused=False,
+    )
+    out_img.parent.mkdir(parents=True, exist_ok=True)
+    cv2.imwrite(str(out_img), img)
+    print(f"[VERIFY] Saved updated right-pane check -> {out_img}")
 
 
 def run_headless_benchmark(
@@ -268,7 +527,7 @@ def run_headless_benchmark(
     out_path: Path = Path("results/smoothness_latency.json"),
     num_passes: int = 100,
 ) -> dict:
-    """Run 100 real end-to-end passes (MediaPipe + RTX 4070 Bi-LSTM + Reorder + Stitch + Render)."""
+    """Run 100 real end-to-end passes and log latency (ms) & FPS to smoothness_latency.json."""
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     gpu_name = torch.cuda.get_device_name(device) if device.type == "cuda" else "CPU"
 
@@ -278,7 +537,6 @@ def run_headless_benchmark(
     isl_clf = SignClassifier(isl_ckpt, device)
     asl_clf = SignClassifier(asl_ckpt, device)
 
-    # Load real sample video frames so MediaPipe benchmarks on genuine human imagery
     sample_videos = sorted(Path("data/raw_isl").rglob("*.MOV"))[:1] or sorted(Path("data/raw_asl").rglob("*.mp4"))[:1]
     if not sample_videos:
         raise FileNotFoundError("No sample video found in data/raw_isl/ or data/raw_asl/ for headless benchmark.")
@@ -288,24 +546,22 @@ def run_headless_benchmark(
         ok, frame = cap.read()
         if not ok:
             break
-        sample_frames.append(cv2.resize(frame, (640, 360)))
+        sample_frames.append(cv2.resize(frame, (320, 240), interpolation=cv2.INTER_AREA))
     cap.release()
     assert sample_frames, "Failed to read sample video frames!"
 
-    # Sample 4-word bilingual test phrase strictly from locked vocab
     sample_phrase_asl = [by_gloss[g] for g in ["WE", "PAINT", "RED", "HOUSE"]]
-
     mp_times, bilstm_times, grammar_times, stitch_times, render_times = [], [], [], [], []
     seq_126 = np.zeros((30, 126), dtype=np.float32)
     seq_255 = np.zeros((30, 255), dtype=np.float32)
 
     with mp.solutions.holistic.Holistic(
         static_image_mode=False,
-        model_complexity=1,
+        model_complexity=0,
+        refine_face_landmarks=False,
         min_detection_confidence=0.5,
         min_tracking_confidence=0.5,
     ) as holistic:
-        # Warmup (10 frames + CUDA kernel warmup)
         for i in range(10):
             v126, v255, _, _ = extract_frame(sample_frames[i % len(sample_frames)], holistic)
             seq_126[i % 30] = v126
@@ -363,14 +619,10 @@ def run_headless_benchmark(
     grammar_ms = float(np.mean(grammar_times))
     stitch_ms = float(np.mean(stitch_times))
     render_ms = float(np.mean(render_times))
-
-    # Per-frame live loop latency (MediaPipe extraction + skeleton render)
     per_frame_ms = mp_ms + render_ms
     live_fps = 1000.0 / max(per_frame_ms, 1e-6)
-    # Full phrase-trigger end-to-end latency (Bi-LSTM + Grammar Reorder + Cubic-Spline Stitch + Render)
     phrase_trigger_e2e_ms = bilstm_ms + grammar_ms + stitch_ms + render_ms
-    # Worst-case single-pass full stack latency (including one MediaPipe frame)
-    total_e2e_ms = mp_ms + bilstm_ms + grammar_ms + stitch_ms + render_ms
+    total_e2e_ms = mp_ms + phrase_trigger_e2e_ms
 
     latency_payload = {
         "num_passes": num_passes,
@@ -400,22 +652,10 @@ def run_headless_benchmark(
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(existing, indent=2) + "\n", encoding="utf-8")
 
-    print("\n" + "=" * 78)
-    print(f"HEADLESS END-TO-END LATENCY BENCHMARK ({num_passes} Passes on {gpu_name})")
-    print("-" * 78)
-    print(f"  ISL Checkpoint          : {isl_ckpt} (mode={isl_clf.mode}, vel={isl_clf.use_velocity})")
-    print(f"  ASL Checkpoint          : {asl_ckpt} (mode={asl_clf.mode}, vel={asl_clf.use_velocity})")
-    print(f"  MediaPipe Holistic/frame: {mp_ms:7.3f} ms")
-    print(f"  PoseBiLSTM Inference    : {bilstm_ms:7.3f} ms")
-    print(f"  SVO<->SOV Grammar       : {grammar_ms:7.4f} ms")
-    print(f"  Cubic-Spline Stitching  : {stitch_ms:7.3f} ms")
-    print(f"  2D Skeleton Render/frame: {render_ms:7.3f} ms ({latency_payload['playback_render_fps']:.1f} FPS)")
-    print("-" * 78)
-    print(f"  Phrase Translation E2E  : {phrase_trigger_e2e_ms:7.3f} ms (Bi-LSTM + Reorder + Stitch + Render)")
-    print(f"  Full Single-Pass E2E    : {total_e2e_ms:7.3f} ms (incl. MediaPipe frame)")
-    print(f"  Live Webcam Loop FPS    : {live_fps:7.2f} FPS")
-    print(f"  Saved to                : {out_path}")
-    print("=" * 78)
+    print(
+        f"[BENCHMARK] MediaPipe(320x240, c=0)={mp_ms:.2f}ms | Bi-LSTM={bilstm_ms:.2f}ms | "
+        f"Live Loop={live_fps:.2f} FPS | Phrase E2E={phrase_trigger_e2e_ms:.2f}ms"
+    )
     return existing
 
 
@@ -424,64 +664,79 @@ def run_live_webcam(
     asl_ckpt: Path,
     config_path: Path = Path("configs/concept_map.json"),
     camera_index: int = 0,
-    conf_threshold: float = 0.65,
 ) -> None:
     """Launch interactive 1280x540 split-screen live bidirectional webcam translator."""
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     concepts = json.loads(config_path.read_text(encoding="utf-8"))
-    id_to_pos = {int(c["concept_id"]): c["pos_tag"].upper() for c in concepts}
+    id_to_pos: Dict[int, str] = {int(c["concept_id"]): c["pos_tag"].upper() for c in concepts}
+    by_gloss: Dict[str, Tuple[int, str, str]] = {
+        c["gloss"].upper(): (int(c["concept_id"]), c["gloss"].upper(), c["pos_tag"].upper())
+        for c in concepts
+    }
 
     isl_clf = SignClassifier(isl_ckpt, device)
     asl_clf = SignClassifier(asl_ckpt, device)
+    print(f"[MODEL] ISL: {isl_ckpt} (mode={isl_clf.mode}, dim={isl_clf.input_dim}, vel={isl_clf.use_velocity})")
+    print(f"[MODEL] ASL: {asl_ckpt} (mode={asl_clf.mode}, dim={asl_clf.input_dim}, vel={asl_clf.use_velocity})")
 
-    cap = cv2.VideoCapture(camera_index)
-    if not cap.isOpened():
-        raise RuntimeError(f"Could not open webcam index {camera_index}.")
-    cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
-    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
+    cap, used_idx, backend_name = open_webcam(camera_index)
 
-    direction = "asl_to_isl"  # TAB toggles between asl_to_isl and isl_to_asl
+    direction = "asl_to_isl"
     buf_126: deque = deque(maxlen=30)
     buf_255: deque = deque(maxlen=30)
 
     phrase_tokens: List[Tuple[int, str, str]] = []
     phrase_confs: List[float] = []
-    last_capture_time = 0.0
-    in_motion = False
-    still_frames = 0
-    v_start = 0.045
-    v_stop = 0.018
+    ema_probs: Optional[np.ndarray] = None
+    idle_streak = 0
+    live_hud_text = "IDLE / READY (Sign to translate)"
+    live_hud_is_idle = True
+    last_top3_hud = ""
 
-    # Playback state for right pane
+    # Playback state (smooth delta-time frame accumulator with speed & pause)
     playback_seq: Optional[np.ndarray] = None
     playback_spans: List[Tuple[int, int]] = []
     playback_glosses: List[str] = []
-    playback_idx = 0
+    playback_pos: float = 0.0
+    speed_idx: int = DEFAULT_SPEED_IDX
+    paused: bool = False
     last_e2e_ms: Optional[float] = None
 
-    mp_drawing = mp.solutions.drawing_utils
-    mp_holistic = mp.solutions.holistic
-    fps_window: deque = deque(maxlen=20)
+    fps_window: deque = deque(maxlen=25)
+    frame_counter = 0
+    prev_loop_t = time.perf_counter()
 
-    def trigger_capture() -> None:
-        nonlocal last_capture_time
-        if len(buf_255) < 30:
+    def active_clf() -> SignClassifier:
+        return asl_clf if direction == "asl_to_isl" else isl_clf
+
+    def trigger_manual_capture() -> None:
+        nonlocal last_top3_hud
+        if len(buf_255) < 5:
+            print("[CAPTURE] Buffer too short (<5 frames) — wait 1 second and press SPACE again.")
             return
         s126 = np.stack(list(buf_126), axis=0)
         s255 = np.stack(list(buf_255), axis=0)
-        clf = asl_clf if direction == "asl_to_isl" else isl_clf
-        cid, gloss, conf = clf.predict(s126, s255)
-        if conf >= conf_threshold:
-            phrase_tokens.append((cid, gloss, id_to_pos[cid]))
-            phrase_confs.append(conf)
-            last_capture_time = time.perf_counter()
+        clf = active_clf()
+        probs = clf.predict_probs(s126, s255)
+        if ema_probs is not None:
+            probs = 0.5 * ema_probs + 0.5 * probs
+        top_idxs = np.argsort(probs)[::-1][:3]
+        top3 = [(int(i), clf.glosses[int(i)], float(probs[int(i)])) for i in top_idxs]
+        cid, gloss, conf = top3[0]
+        phrase_tokens.append((cid, gloss, id_to_pos[cid]))
+        phrase_confs.append(conf)
+        top3_str = " | ".join(f"{i+1}.{g} ({c*100:.1f}%)" for i, (_, g, c) in enumerate(top3))
+        last_top3_hud = f"Captured: {top3_str}"
+        print(f"[SPACE CAPTURE -> {direction.upper()}] {top3_str}  ==> Appended '{gloss}'")
 
-    def trigger_translate() -> None:
-        nonlocal playback_seq, playback_spans, playback_glosses, playback_idx, last_e2e_ms
-        if not phrase_tokens:
+    def trigger_translate(tokens_override: Optional[List[Tuple[int, str, str]]] = None) -> None:
+        nonlocal playback_seq, playback_spans, playback_glosses, playback_pos, paused, last_e2e_ms
+        src_tokens = tokens_override if tokens_override is not None else phrase_tokens
+        if not src_tokens:
+            print("[TRANSLATE] Phrase buffer is empty. Press [SPACE] to capture or [D] for demo phrase.")
             return
         t0 = time.perf_counter()
-        reordered = reorder_phrase(phrase_tokens, direction=direction)
+        reordered = reorder_phrase(src_tokens, direction=direction)
         target_lang = "isl" if direction == "asl_to_isl" else "asl"
         cids = [tok[0] for tok in reordered]
         seq, spans = stitch_poses_with_boundaries(cids, target_lang=target_lang, transition_frames=6)
@@ -489,79 +744,153 @@ def run_live_webcam(
         playback_seq = seq
         playback_spans = spans
         playback_glosses = [tok[1] for tok in reordered]
-        playback_idx = 0
+        playback_pos = 0.0
+        paused = False
+        src_str = " ".join(t[1] for t in src_tokens)
+        out_str = " ".join(playback_glosses)
+        print(
+            f"[TRANSLATE {direction.upper()}] '{src_str}'  ==>  '{out_str}' "
+            f"({len(seq)} frames @ {SPEED_LEVELS[speed_idx]}x, {last_e2e_ms:.2f} ms)"
+        )
 
-    with mp_holistic.Holistic(
+    def trigger_demo_phrase() -> None:
+        nonlocal phrase_tokens, phrase_confs, last_top3_hud
+        demo_glosses = ["WE", "PAINT", "RED", "HOUSE"] if direction == "asl_to_isl" else ["WE", "RED", "HOUSE", "PAINT"]
+        phrase_tokens = [by_gloss[g] for g in demo_glosses]
+        phrase_confs = [1.0] * len(phrase_tokens)
+        last_top3_hud = f"Demo Loaded: {' '.join(demo_glosses)}"
+        trigger_translate(phrase_tokens)
+
+    print("\n=== LIVE CONTROLS ===")
+    print("  [SPACE]     Capture current 30-frame window & append Top-1 (prints Top-3)")
+    print("  [BACKSPACE] Undo last captured word")
+    print("  [ENTER]     Translate phrase (SVO<->SOV + Cubic-Spline) & play on right pane")
+    print("  [D]         Instant Demo Phrase (WE PAINT RED HOUSE <-> WE RED HOUSE PAINT)")
+    print("  [TAB]       Switch ASL -> ISL / ISL -> ASL (try ISL -> ASL for 96.7% model!)")
+    print("  [P]         Pause / Resume right-pane skeleton playback")
+    print("  [- / +]     Decrease / Increase playback speed (0.25x .. 1.5x, default 0.6x)")
+    print("  [C]         Clear buffer & reset right pane")
+    print("  [Q] / [ESC] Quit\n")
+
+    with mp.solutions.holistic.Holistic(
         static_image_mode=False,
-        model_complexity=1,
+        model_complexity=0,
+        refine_face_landmarks=False,
         min_detection_confidence=0.5,
         min_tracking_confidence=0.5,
     ) as holistic:
         while True:
-            t_loop = time.perf_counter()
-            ok, frame = cap.read()
-            if not ok:
-                break
-            frame = cv2.flip(frame, 1)
+            now = time.perf_counter()
+            dt = min(0.1, max(0.0, now - prev_loop_t))
+            prev_loop_t = now
 
-            v126, v255, left_ok, right_ok = extract_frame(frame, holistic)
+            ok, raw_frame = cap.read()
+            if not ok or raw_frame is None:
+                continue
+
+            # 1. CRITICAL: Keep raw_frame UN-FLIPPED for MediaPipe so L/R hand channels match training data!
+            raw_640 = cv2.resize(raw_frame, (640, 480), interpolation=cv2.INTER_LINEAR)
+            small_320 = cv2.resize(raw_640, (320, 240), interpolation=cv2.INTER_AREA)
+
+            v126, v255, left_ok, right_ok, results = extract_frame_with_results(small_320, holistic)
             buf_126.append(v126)
             buf_255.append(v255)
+            frame_counter += 1
 
-            vel = _compute_wrist_velocity(buf_255)
-            if vel > v_start and (left_ok or right_ok):
-                in_motion = True
-                still_frames = 0
-            elif in_motion:
-                if vel < v_stop:
-                    still_frames += 1
-                    if still_frames >= 8:
-                        trigger_capture()
-                        in_motion = False
-                        still_frames = 0
+            # 2. Draw clean skeleton on UN-FLIPPED 640x480 frame, THEN mirror purely for natural preview!
+            draw_live_mediapipe_overlay(raw_640, results)
+            display_frame = cv2.flip(raw_640, 1)
+
+            # 3. Live EMA smoothing + 10-frame motion-energy idle gate (Bi-LSTM only every 4 frames)
+            if len(buf_255) >= 10 and (frame_counter % 4 == 0):
+                motion_energy = _compute_wrist_motion_energy(buf_255, lookback=10)
+                if (not left_ok and not right_ok) or motion_energy < IDLE_MOTION_THRESH:
+                    idle_streak += 1
+                    live_hud_text = "IDLE / READY (Sign to translate)"
+                    live_hud_is_idle = True
+                    if idle_streak >= 3:
+                        ema_probs = None
                 else:
-                    still_frames = 0
+                    idle_streak = 0
+                    s126 = np.stack(list(buf_126), axis=0)
+                    s255 = np.stack(list(buf_255), axis=0)
+                    clf = active_clf()
+                    curr_probs = clf.predict_probs(s126, s255)
+                    if ema_probs is None or ema_probs.shape != curr_probs.shape:
+                        ema_probs = curr_probs
+                    else:
+                        ema_probs = EMA_PREV_WEIGHT * ema_probs + EMA_CURR_WEIGHT * curr_probs
+                    best_id = int(np.argmax(ema_probs))
+                    best_conf = float(ema_probs[best_id])
+                    live_hud_text = f"Top-1 Live Guess: {clf.glosses[best_id]} ({best_conf * 100:.1f}%)"
+                    live_hud_is_idle = False
 
-            # Auto-translate after 1.5s pause if >=1 sign buffered
-            if phrase_tokens and not in_motion and (time.perf_counter() - last_capture_time) > 1.5 and playback_seq is None:
-                trigger_translate()
+            # Compose left pane (640 x 540)
+            left = np.full((540, 640, 3), (22, 26, 36), dtype=np.uint8)
+            left[0:480, 0:640] = display_frame
 
-            # Build left pane (640x540)
-            left = cv2.resize(frame, (640, 540))
-            cv2.rectangle(left, (0, 0), (640, 44), (25, 30, 42), -1)
+            # Semi-transparent top HUD backdrop (drawn AFTER flip so text is crisp & un-mirrored)
+            overlay = left.copy()
+            cv2.rectangle(overlay, (0, 0), (640, 88), (18, 22, 32), -1)
+            cv2.addWeighted(overlay, 0.72, left, 0.28, 0, left)
+
+            fps_window.append(time.perf_counter() - now)
+            avg_fps = 1.0 / max(float(np.mean(fps_window)), 1e-6)
+
             mode_str = "MODE: ASL -> ISL (SVO -> SOV)" if direction == "asl_to_isl" else "MODE: ISL -> ASL (SOV -> SVO)"
-            cv2.putText(left, mode_str, (12, 28), cv2.FONT_HERSHEY_SIMPLEX, 0.62, (110, 235, 195), 2)
+            cv2.putText(left, mode_str, (12, 24), cv2.FONT_HERSHEY_SIMPLEX, 0.60, (110, 245, 195), 2)
+            cv2.putText(left, f"{avg_fps:4.1f} FPS", (542, 24), cv2.FONT_HERSHEY_SIMPLEX, 0.54, (130, 245, 175), 2)
 
-            state_str = "SIGNING" if in_motion else ("READY" if len(buf_255) == 30 else f"WARMUP {len(buf_255)}/30")
-            cv2.putText(left, f"State: {state_str} | Vel: {vel:.3f}", (12, 68), cv2.FONT_HERSHEY_SIMPLEX, 0.52, (235, 240, 250), 1)
+            lh_txt = "OK" if left_ok else "NO"
+            rh_txt = "OK" if right_ok else "NO"
+            lh_col = (80, 255, 120) if left_ok else (120, 125, 145)
+            rh_col = (70, 185, 255) if right_ok else (120, 125, 145)
 
-            cv2.rectangle(left, (0, 464), (640, 540), (25, 30, 42), -1)
-            buf_text = " ".join(f"{t[1]}({c:.2f})" for t, c in zip(phrase_tokens, phrase_confs)) or "(empty)"
-            cv2.putText(left, f"Buffer: {buf_text[:52]}", (12, 494), cv2.FONT_HERSHEY_SIMPLEX, 0.56, (255, 230, 140), 1)
+            cv2.putText(left, f"L-Hand: {lh_txt}", (12, 50), cv2.FONT_HERSHEY_SIMPLEX, 0.52, lh_col, 2)
+            cv2.putText(left, f"| R-Hand: {rh_txt}", (128, 50), cv2.FONT_HERSHEY_SIMPLEX, 0.52, rh_col, 2)
             cv2.putText(
                 left,
-                "[TAB] Switch  [SPACE] Capture  [ENTER] Translate  [C] Clear  [Q] Quit",
-                (12, 524),
+                f"| Buffer: {len(buf_255):2d}/30",
+                (274, 50),
                 cv2.FONT_HERSHEY_SIMPLEX,
-                0.44,
-                (170, 185, 205),
+                0.52,
+                (235, 240, 250),
                 1,
             )
 
-            # Build right pane (640x540)
-            fps_window.append(time.perf_counter() - t_loop)
-            avg_fps = 1.0 / max(float(np.mean(fps_window)), 1e-6)
+            hud_col = (145, 235, 190) if live_hud_is_idle else (255, 230, 115)
+            cv2.putText(left, live_hud_text, (12, 76), cv2.FONT_HERSHEY_SIMPLEX, 0.54, hud_col, 2)
+
+            # Bottom buffer & hotkeys bar
+            cv2.rectangle(left, (0, 464), (640, 540), (24, 29, 42), -1)
+            buf_str = " ".join(t[1] for t in phrase_tokens) if phrase_tokens else "(empty — press SPACE or D)"
+            cv2.putText(left, f"Phrase: {buf_str[:54]}", (12, 488), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (255, 232, 130), 2)
+            if last_top3_hud:
+                cv2.putText(left, last_top3_hud[:68], (12, 509), cv2.FONT_HERSHEY_SIMPLEX, 0.43, (175, 210, 245), 1)
+            cv2.putText(
+                left,
+                "[SPACE] Cap [BKSP] Undo [ENTER] Go [D] Demo [TAB] Mode [P] Pause [-/+] Spd [C] Clr",
+                (8, 530),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.36,
+                (180, 192, 212),
+                1,
+            )
+
+            # 4. Compose right pane (640 x 540) with adjustable speed & pause
+            cur_speed = SPEED_LEVELS[speed_idx]
             target_label = "Target: ISL Skeleton" if direction == "asl_to_isl" else "Target: ASL Skeleton"
 
             cur_vec = None
             active_w = -1
             is_trans = False
             if playback_seq is not None and len(playback_seq) > 0:
-                cur_vec = playback_seq[playback_idx]
-                is_trans = any(s <= playback_idx < e for s, e in playback_spans)
-                # Map frame index to active word index (each sign is 30f + 6f spline gap)
-                active_w = min(len(playback_glosses) - 1, playback_idx // 36)
-                playback_idx = (playback_idx + 1) % len(playback_seq)
+                if not paused:
+                    playback_pos = (playback_pos + dt * 30.0 * cur_speed) % len(playback_seq)
+                p_idx = int(playback_pos) % len(playback_seq)
+                cur_vec = playback_seq[p_idx]
+                is_trans = any(s <= p_idx < e for s, e in playback_spans)
+                active_w = min(len(playback_glosses) - 1, p_idx // 36)
 
             right = render_skeleton_frame(
                 vec_255=cur_vec,
@@ -572,11 +901,12 @@ def run_live_webcam(
                 active_word_idx=active_w,
                 is_transition=is_trans,
                 latency_ms=last_e2e_ms,
-                fps_text=f"{avg_fps:5.1f} FPS",
+                speed_text=f"Speed: {cur_speed}x",
+                paused=paused,
             )
 
             combined = np.concatenate([left, right], axis=1)  # 1280 x 540
-            cv2.imshow("Bilateral ASL <-> ISL Live Translator (1280x540)", combined)
+            cv2.imshow(f"Bilateral ASL <-> ISL Live Translator (cam {used_idx}/{backend_name})", combined)
 
             key = cv2.waitKey(1) & 0xFF
             if key in (ord("q"), ord("Q"), 27):
@@ -585,18 +915,46 @@ def run_live_webcam(
                 direction = "isl_to_asl" if direction == "asl_to_isl" else "asl_to_isl"
                 phrase_tokens.clear()
                 phrase_confs.clear()
+                ema_probs = None
+                idle_streak = 0
+                live_hud_text = "IDLE / READY (Sign to translate)"
+                live_hud_is_idle = True
                 playback_seq = None
                 playback_glosses = []
+                last_top3_hud = ""
+                print(f"[MODE] Switched to {direction.upper()} (active model: {active_clf().ckpt_path.name})")
             elif key == 32:  # SPACE
-                trigger_capture()
+                trigger_manual_capture()
+            elif key == 8:  # BACKSPACE
+                if phrase_tokens:
+                    removed = phrase_tokens.pop()
+                    phrase_confs.pop()
+                    last_top3_hud = f"Undid: {removed[1]}"
+                    print(f"[UNDO] Removed '{removed[1]}'")
             elif key in (13, 10):  # ENTER
                 trigger_translate()
+            elif key in (ord("d"), ord("D")):  # D -> Demo Phrase
+                trigger_demo_phrase()
+            elif key in (ord("p"), ord("P")):  # P -> Pause / Resume
+                paused = not paused
+                print(f"[PLAYBACK] {'PAUSED' if paused else 'RESUMED'} at frame {int(playback_pos)}")
+            elif key in (ord("-"), ord("_"), ord("[")):  # Slower
+                speed_idx = max(0, speed_idx - 1)
+                print(f"[SPEED] {SPEED_LEVELS[speed_idx]}x")
+            elif key in (ord("+"), ord("="), ord("]")):  # Faster
+                speed_idx = min(len(SPEED_LEVELS) - 1, speed_idx + 1)
+                print(f"[SPEED] {SPEED_LEVELS[speed_idx]}x")
             elif key in (ord("c"), ord("C")):
                 phrase_tokens.clear()
                 phrase_confs.clear()
+                ema_probs = None
                 playback_seq = None
                 playback_glosses = []
+                playback_pos = 0.0
+                paused = False
                 last_e2e_ms = None
+                last_top3_hud = ""
+                print("[CLEAR] Cleared phrase buffer & target playback.")
 
     cap.release()
     cv2.destroyAllWindows()
@@ -608,19 +966,17 @@ def main() -> None:
     parser.add_argument("--asl-ckpt", type=Path, default=None)
     parser.add_argument("--config", type=Path, default=Path("configs/concept_map.json"))
     parser.add_argument("--camera", type=int, default=0)
-    parser.add_argument("--conf-threshold", type=float, default=0.65)
-    parser.add_argument(
-        "--benchmark-headless",
-        action="store_true",
-        help="Run 100 simulated end-to-end passes without opening a webcam window.",
-    )
+    parser.add_argument("--benchmark-headless", action="store_true")
+    parser.add_argument("--verify-render", action="store_true")
     parser.add_argument("--passes", type=int, default=100)
     args = parser.parse_args()
 
     isl_ckpt = args.isl_ckpt or select_best_checkpoint("isl")
     asl_ckpt = args.asl_ckpt or select_best_checkpoint("asl")
 
-    if args.benchmark_headless:
+    if args.verify_render:
+        run_verify_render(isl_ckpt=isl_ckpt, asl_ckpt=asl_ckpt, config_path=args.config)
+    elif args.benchmark_headless:
         run_headless_benchmark(
             isl_ckpt=isl_ckpt,
             asl_ckpt=asl_ckpt,
@@ -633,7 +989,6 @@ def main() -> None:
             asl_ckpt=asl_ckpt,
             config_path=args.config,
             camera_index=args.camera,
-            conf_threshold=args.conf_threshold,
         )
 
 

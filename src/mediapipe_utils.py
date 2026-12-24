@@ -87,18 +87,14 @@ def _extract_normalized_points(
     return normed.reshape(-1).astype(np.float32, copy=False)
 
 
-def extract_frame(
+def extract_frame_with_results(
     bgr_frame: np.ndarray,
     holistic_model,
-) -> Tuple[np.ndarray, np.ndarray, bool, bool]:
-    """Run MediaPipe Holistic on a single BGR frame and return normalized vectors.
+) -> Tuple[np.ndarray, np.ndarray, bool, bool, object]:
+    """Run MediaPipe Holistic on a single BGR frame and return normalized vectors + raw results.
 
     Returns:
-        (vec_126, vec_255, left_ok, right_ok)
-        - vec_126: float32 (126,) = [Left Hand (63), Right Hand (63)]
-        - vec_255: float32 (255,) = [Upper Body (45), Left Hand (63), Right Hand (63), Face NMM (84)]
-        - left_ok: True if left hand landmarks were detected
-        - right_ok: True if right hand landmarks were detected
+        (vec_126, vec_255, left_ok, right_ok, results)
     """
     small_bgr = _resize_for_mediapipe(bgr_frame)
     rgb = cv2.cvtColor(small_bgr, cv2.COLOR_BGR2RGB)
@@ -137,6 +133,23 @@ def extract_frame(
         np.float32, copy=False
     )
 
+    return vec_126, vec_255, left_ok, right_ok, results
+
+
+def extract_frame(
+    bgr_frame: np.ndarray,
+    holistic_model,
+) -> Tuple[np.ndarray, np.ndarray, bool, bool]:
+    """Run MediaPipe Holistic on a single BGR frame and return normalized vectors.
+
+    Returns:
+        (vec_126, vec_255, left_ok, right_ok)
+        - vec_126: float32 (126,) = [Left Hand (63), Right Hand (63)]
+        - vec_255: float32 (255,) = [Upper Body (45), Left Hand (63), Right Hand (63), Face NMM (84)]
+        - left_ok: True if left hand landmarks were detected
+        - right_ok: True if right hand landmarks were detected
+    """
+    vec_126, vec_255, left_ok, right_ok, _ = extract_frame_with_results(bgr_frame, holistic_model)
     return vec_126, vec_255, left_ok, right_ok
 
 

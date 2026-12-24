@@ -32,15 +32,15 @@
     "gpu_name": "NVIDIA GeForce RTX 4070 Laptop GPU",
     "isl_checkpoint": "checkpoints/isl_full.pt",
     "asl_checkpoint": "checkpoints/asl_hands_vel.pt",
-    "mediapipe_frame_ms": 67.844,
-    "bilstm_inference_ms": 3.137,
-    "grammar_reorder_ms": 0.0289,
-    "pose_stitch_ms": 5.063,
-    "skeleton_render_ms": 3.546,
-    "phrase_trigger_e2e_ms": 11.775,
-    "total_e2e_ms": 79.619,
-    "per_frame_loop_ms": 71.39,
-    "live_fps": 14.01,
-    "playback_render_fps": 282.0
+    "mediapipe_frame_ms": 59.095,
+    "bilstm_inference_ms": 2.587,
+    "grammar_reorder_ms": 0.0256,
+    "pose_stitch_ms": 4.162,
+    "skeleton_render_ms": 3.351,
+    "phrase_trigger_e2e_ms": 10.124,
+    "total_e2e_ms": 69.219,
+    "per_frame_loop_ms": 62.445,
+    "live_fps": 16.01,
+    "playback_render_fps": 298.4
   }
 }

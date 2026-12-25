@@ -121,7 +121,15 @@ CONFIRM_FLASH_SEC = 1.6
 CHALLENGE_PHRASE_IDS = [1, 18, 19, 20, 17]
 
 
-def select_best_checkpoint(lang: str, metrics_path: Path = Path("results/recognition_metrics.json")) -> Path:
+def select_best_checkpoint(
+    lang: str,
+    metrics_path: Path = Path("results/recognition_metrics.json"),
+    prefer_calibrated: bool = True,
+) -> Path:
+    if prefer_calibrated:
+        cal_ckpt = Path("checkpoints") / f"{lang}_calibrated.pt"
+        if cal_ckpt.exists():
+            return cal_ckpt
     default_ckpt = Path("checkpoints") / f"{lang}_full.pt"
     if not metrics_path.exists():
         return default_ckpt
@@ -1125,9 +1133,9 @@ def run_live_webcam(
 
     # Modes: "training" (default) | "communication" toggled with [M]
     app_mode = "training"
-    direction = "isl_to_asl"  # Default ISL->ASL (96%+); TAB flips ASL->ISL
+    direction = "isl_to_asl"  # Default ISL->ASL (95%+); TAB flips ASL->ISL
     auto_mode = False
-    show_debug_overlay = False  # Clean raw webcam by default; [K] toggles debug skeleton overlay
+    show_debug_overlay = True  # Clean live body + 21-pt L/R hands + face NMM ON by default in BOTH modes ([K] toggles)
 
     rec_state = "IDLE"
     state_t0 = 0.0
@@ -1268,8 +1276,18 @@ def run_live_webcam(
         auto_armed = False
         hands_rested_since = None
 
-        if arr_126 is None or arr_255 is None:
-            set_flash(f"No hands detected ({active_cnt}/{total_rec}f) -- Try again!", (45, 70, 190), icon="cross")
+        active_ratio = float(active_cnt) / float(max(1, total_rec))
+        if arr_126 is None or arr_255 is None or active_ratio < 0.50:
+            set_flash(
+                "LOW HAND TRACKING -- Move hands inside frame and retry",
+                (40, 65, 210),
+                icon="cross",
+                duration=2.0,
+            )
+            print(
+                f"[{mode_label}] LOW HAND TRACKING: {active_cnt}/{total_rec} active frames "
+                f"({active_ratio*100:.1f}% < 50%) -- retry with hands clearly inside frame."
+            )
             return
 
         top3 = active_clf().predict_topk(arr_126, arr_255, k=3)
@@ -1359,8 +1377,8 @@ def run_live_webcam(
         static_image_mode=False,
         model_complexity=1,
         refine_face_landmarks=False,
-        min_detection_confidence=0.35,
-        min_tracking_confidence=0.35,
+        min_detection_confidence=0.30,
+        min_tracking_confidence=0.30,
     ) as holistic:
         while True:
             now = time.perf_counter()
@@ -1371,10 +1389,9 @@ def run_live_webcam(
             if not ok or raw_frame is None:
                 continue
 
-            # Better hand capture: 480x360 un-flipped input to MediaPipe Holistic (min_conf=0.35)
+            # Full 640x480 un-flipped frame directly into MediaPipe Holistic (min_conf=0.30)
             raw_640 = cv2.resize(raw_frame, (640, 480), interpolation=cv2.INTER_LINEAR)
-            proc_480 = cv2.resize(raw_640, (480, 360), interpolation=cv2.INTER_AREA)
-            v126, v255, left_ok, right_ok, results = extract_frame_with_results(proc_480, holistic)
+            v126, v255, left_ok, right_ok, results = extract_frame_with_results(raw_640, holistic)
             v255 = mask_hip_landmarks(v255, "full")
 
             # 1. Episode Recorder State Machine
@@ -1774,11 +1791,17 @@ def main() -> None:
     parser.add_argument("--asl-ckpt", type=Path, default=None)
     parser.add_argument("--config", type=Path, default=Path("configs/concept_map.json"))
     parser.add_argument("--camera", type=int, default=0)
+    parser.add_argument(
+        "--base-model",
+        action="store_true",
+        help="Ignore checkpoints/{lang}_calibrated.pt and force the base pretrained model.",
+    )
     parser.add_argument("--verify-render", action="store_true")
     args = parser.parse_args()
 
-    isl_ckpt = args.isl_ckpt or select_best_checkpoint("isl")
-    asl_ckpt = args.asl_ckpt or select_best_checkpoint("asl")
+    prefer_cal = not args.base_model
+    isl_ckpt = args.isl_ckpt or select_best_checkpoint("isl", prefer_calibrated=prefer_cal)
+    asl_ckpt = args.asl_ckpt or select_best_checkpoint("asl", prefer_calibrated=prefer_cal)
 
     if args.verify_render:
         run_verify_render(isl_ckpt=isl_ckpt, asl_ckpt=asl_ckpt, config_path=args.config)

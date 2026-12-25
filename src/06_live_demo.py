@@ -126,6 +126,8 @@ AUTO_STOP_DOWN_SEC = 0.7
 AUTO_MAX_RECORD_SEC = 3.0
 AUTO_MIN_FRAMES = 12
 AUTO_MIN_CONF = 0.55
+COMM_MIN_CONF = 0.40
+AUTO_DUP_SUPPRESS_SEC = 2.5
 POST_SIGN_COOLDOWN_SEC = 1.5
 SIGNING_ZONE_MAX_Y = 1.35
 
@@ -1465,6 +1467,7 @@ def run_live_webcam(
     # Communication Mode buffer (starts EMPTY)
     phrase_tokens: List[Tuple[int, str, str]] = []
     last_top3: List[Tuple[int, str, float]] = []
+    last_comm_capture_t: float = 0.0
 
     flash_text = ""
     flash_color: Tuple[int, int, int] = (35, 165, 80)
@@ -1572,11 +1575,13 @@ def run_live_webcam(
 
     def finalize_episode(mode_label: str, is_auto: bool = False, timed_out: bool = False) -> None:
         nonlocal last_top3, challenge_step, post_sign_cooldown_until, auto_armed, hands_rested_since
+        nonlocal last_comm_capture_t
         total_rec = len(ep_255)
         arr_126, arr_255, active_cnt = preprocess_episode(ep_126, ep_255, ep_lok, ep_rok, target_frames=30)
         clear_episode()
 
-        post_sign_cooldown_until = time.perf_counter() + POST_SIGN_COOLDOWN_SEC
+        now_fin = time.perf_counter()
+        post_sign_cooldown_until = now_fin + POST_SIGN_COOLDOWN_SEC
         auto_armed = False
         hands_rested_since = None
 
@@ -1596,14 +1601,42 @@ def run_live_webcam(
 
         top3 = active_clf().predict_topk(arr_126, arr_255, k=3)
         cid, gloss, conf = top3[0]
+        top3_str = " | ".join(f"#{i+1} {g} ({c*100:.1f}%)" for i, (_, g, c) in enumerate(top3))
+
+        # Guardrail 1: Reject unclear / low-confidence captures in Communication Mode (< 40%)
+        if app_mode == "communication" and conf < COMM_MIN_CONF:
+            set_flash(
+                f"UNCLEAR SIGN ({gloss} {conf*100:.0f}% < 40%) -- Please sign again",
+                (20, 125, 225),  # Orange warning banner (BGR)
+                icon="cross",
+                duration=1.8,
+            )
+            print(f"[{mode_label}] REJECTED UNCLEAR SIGN: {top3_str} (< {COMM_MIN_CONF*100:.0f}% threshold)")
+            return
 
         if is_auto and conf < AUTO_MIN_CONF:
             reason = "timeout " if timed_out else ""
             set_flash(f"Auto ignored ({reason}{gloss} {conf*100:.0f}% < 55%) -- rest hands", (55, 70, 120), icon="cross", duration=1.4)
             return
 
+        # Guardrail 3: Prevent accidental back-to-back duplicate spam in Auto Mode (< 2.5s)
+        if (
+            is_auto
+            and app_mode == "communication"
+            and phrase_tokens
+            and phrase_tokens[-1][1] == gloss
+            and (now_fin - last_comm_capture_t) < AUTO_DUP_SUPPRESS_SEC
+        ):
+            set_flash(
+                f"Auto skipped duplicate '{gloss}' (< {AUTO_DUP_SUPPRESS_SEC:.1f}s)",
+                (55, 85, 145),
+                icon="cross",
+                duration=1.2,
+            )
+            print(f"[{mode_label}] SUPPRESSED DUPLICATE '{gloss}' ({now_fin - last_comm_capture_t:.2f}s < {AUTO_DUP_SUPPRESS_SEC:.1f}s)")
+            return
+
         last_top3 = top3
-        top3_str = " | ".join(f"#{i+1} {g} ({c*100:.1f}%)" for i, (_, g, c) in enumerate(top3))
 
         if app_mode == "training":
             words = current_challenge_words()
@@ -1633,6 +1666,7 @@ def run_live_webcam(
                 print(f"[TRAINING MISMATCH] Target='{target_word}' | {top3_str}")
         else:
             phrase_tokens.append((cid, gloss, id_to_pos[cid]))
+            last_comm_capture_t = now_fin
             set_flash(f"RECOGNIZED: {gloss} ({conf*100:.1f}%)", (35, 165, 80), icon="check")
             print(f"[{mode_label} -> {direction.upper()}] {top3_str} ==> Appended '{gloss}'")
             play_translation(
@@ -1698,11 +1732,15 @@ def run_live_webcam(
             v126, v255, left_ok, right_ok, results = extract_frame_with_results(raw_640, holistic)
             v255 = mask_hip_landmarks(v255, "full")
 
+            # Guardrail 2: Detect control gestures BEFORE Auto-Mode so Thumbs-Up / Crossed-Wrists never trigger Auto-Recording
+            is_crossed_wrists = detect_crossed_wrists(v126, left_ok, right_ok)
+            is_thumbs_up = detect_thumbs_up(v126, left_ok, right_ok)
+            control_gesture_active = is_crossed_wrists or is_thumbs_up
+
             # 1. Episode Recorder State Machine
             banner_text = ""
             banner_color = (145, 235, 190)
             progress_frac: Optional[float] = None
-            is_recording_active = rec_state in ("COUNTDOWN", "RECORDING", "AUTO_RECORDING")
 
             if not auto_mode:
                 if rec_state == "IDLE":
@@ -1727,7 +1765,20 @@ def run_live_webcam(
                         finalize_episode("SPACE EPISODE", is_auto=False)
             else:
                 in_zone = is_hand_in_signing_zone(v126, left_ok, right_ok)
-                if rec_state == "AUTO_IDLE":
+                if control_gesture_active:
+                    # Immediately cancel/suppress Auto-Mode recording while holding Thumbs-Up or Crossed-Wrists
+                    if rec_state == "AUTO_RECORDING":
+                        rec_state = "AUTO_IDLE"
+                        clear_episode()
+                        hands_down_since = None
+                        progress_frac = None
+                        auto_armed = False
+                        hands_rested_since = None
+                    hands_up_streak = 0
+                    auto_pre_buf.clear()
+                    banner_text = "CONTROL GESTURE ACTIVE -- Auto-recording suppressed"
+                    banner_color = (90, 225, 255)
+                elif rec_state == "AUTO_IDLE":
                     if not in_zone:
                         if hands_rested_since is None:
                             hands_rested_since = now
@@ -1798,12 +1849,13 @@ def run_live_webcam(
                             post_sign_cooldown_until = now + 1.0
 
             # 2. Hands-Free Gesture Controls (Communication Mode only, when NOT recording)
+            is_recording_active = rec_state in ("COUNTDOWN", "RECORDING", "AUTO_RECORDING")
             gesture_hold_label = ""
             gesture_hold_frac = 0.0
             gesture_hold_col = (80, 235, 145)
 
             if app_mode == "communication" and not is_recording_active and phrase_tokens and now >= gesture_cooldown_until:
-                if detect_crossed_wrists(v126, left_ok, right_ok):
+                if is_crossed_wrists:
                     send_hold_start = None
                     undo_hold_start = undo_hold_start or now
                     held = now - undo_hold_start
@@ -1813,8 +1865,11 @@ def run_live_webcam(
                     if held >= GESTURE_HOLD_SEC:
                         undo_hold_start = None
                         gesture_cooldown_until = now + GESTURE_COOLDOWN_SEC
+                        auto_armed = False
+                        hands_rested_since = None
+                        post_sign_cooldown_until = now + POST_SIGN_COOLDOWN_SEC
                         perform_undo(via_gesture=True)
-                elif detect_thumbs_up(v126, left_ok, right_ok):
+                elif is_thumbs_up:
                     undo_hold_start = None
                     send_hold_start = send_hold_start or now
                     held = now - send_hold_start
@@ -1824,6 +1879,9 @@ def run_live_webcam(
                     if held >= GESTURE_HOLD_SEC:
                         send_hold_start = None
                         gesture_cooldown_until = now + GESTURE_COOLDOWN_SEC
+                        auto_armed = False
+                        hands_rested_since = None
+                        post_sign_cooldown_until = now + POST_SIGN_COOLDOWN_SEC
                         set_flash("GESTURE SEND: Translating full sentence!", (35, 165, 80), icon="check")
                         play_translation(
                             phrase_tokens,

@@ -65,7 +65,9 @@ grammar_mod = _load_module("grammar_reorder", "04_grammar_reorder.py")
 stitcher_mod = _load_module("pose_stitcher", "05_pose_stitcher.py")
 
 PoseBiLSTM = train_mod.PoseBiLSTM
+build_model = train_mod.build_model
 append_temporal_velocity = train_mod.append_temporal_velocity
+append_temporal_kinematics = train_mod.append_temporal_kinematics
 mask_hip_landmarks = train_mod.mask_hip_landmarks
 reorder_phrase = grammar_mod.reorder_phrase
 gloss_to_english = grammar_mod.gloss_to_english
@@ -80,7 +82,7 @@ RAW_LEFT_BROW = [336, 296, 334, 293, 300]
 RAW_LIPS_LOOP = [61, 185, 40, 39, 37, 0, 267, 269, 270, 409, 291, 17]
 HAND_EDGES = list(mp.solutions.hands.HAND_CONNECTIONS)
 
-# Finger chains for articulated bot hands
+# Finger chains for articulated bot hands & 2.2x Handshape Magnifier
 FINGER_CHAINS = [
     [1, 2, 3, 4],      # Thumb
     [5, 6, 7, 8],      # Index
@@ -88,6 +90,15 @@ FINGER_CHAINS = [
     [13, 14, 15, 16],  # Ring
     [17, 18, 19, 20],  # Pinky
 ]
+# Distinct BGR finger colors: Thumb=Yellow, Index=Cyan, Middle=Green, Ring=Orange, Pinky=Magenta
+FINGER_COLORS_BGR = [
+    (0, 235, 255),     # Thumb: Yellow
+    (255, 235, 40),    # Index: Cyan
+    (70, 235, 95),     # Middle: Green
+    (35, 165, 255),    # Ring: Orange
+    (235, 75, 255),    # Pinky: Magenta
+]
+FINGER_SHORT_LABELS = ["T", "I", "M", "R", "P"]
 PALM_LOOP = [0, 1, 5, 9, 13, 17]
 
 # Pane geometry (1280 x 560 split-screen -> 640 x 560 each)
@@ -99,12 +110,16 @@ BOT_CX = 320
 BOT_CY = 278
 BOT_SCALE = 112.0
 
+# 2.2x Zoomed Handshape Magnifier Inset (bottom-right of right-pane stage)
+MAG_W = 160
+MAG_H = 140
+MAG_ZOOM = 2.2
+
 SPEED_LEVELS = [0.25, 0.5, 0.6, 0.75, 1.0, 1.5]
 DEFAULT_SPEED_IDX = 1  # 0.5x readable default
 
 # Episode capture & anti-spam Auto-Mode constants
-MANUAL_COUNTDOWN_SEC = 0.6
-MANUAL_RECORD_SEC = 2.2
+MANUAL_MAX_RECORD_SEC = 4.5
 AUTO_START_FRAMES = 4
 AUTO_REST_BEFORE_START_SEC = 0.8
 AUTO_STOP_DOWN_SEC = 0.7
@@ -126,10 +141,14 @@ def select_best_checkpoint(
     metrics_path: Path = Path("results/recognition_metrics.json"),
     prefer_calibrated: bool = True,
 ) -> Path:
+    """Priority: {lang}_calibrated.pt -> {lang}_best.pt -> highest-scoring base checkpoint."""
     if prefer_calibrated:
         cal_ckpt = Path("checkpoints") / f"{lang}_calibrated.pt"
         if cal_ckpt.exists():
             return cal_ckpt
+    best_ckpt = Path("checkpoints") / f"{lang}_best.pt"
+    if best_ckpt.exists():
+        return best_ckpt
     default_ckpt = Path("checkpoints") / f"{lang}_full.pt"
     if not metrics_path.exists():
         return default_ckpt
@@ -170,28 +189,31 @@ def load_challenge_phrases(phrases_path: Path = Path("configs/grammar_test_phras
 
 
 class SignClassifier:
-    """Wrapper around PoseBiLSTM checkpoint (auto-handles hip masking, full/hands & velocity)."""
+    """Wrapper around any saved temporal checkpoint (auto-handles arch, hip masking, mode, vel & accel)."""
 
     def __init__(self, ckpt_path: Path, device: torch.device) -> None:
         self.ckpt_path = ckpt_path
         self.device = device
         ckpt = torch.load(ckpt_path, map_location=device, weights_only=False)
+        self.arch: str = str(ckpt.get("arch", "bilstm"))
         self.lang: str = ckpt["lang"]
         self.mode: str = ckpt["mode"]
         self.input_dim: int = int(ckpt["input_dim"])
-        self.use_velocity: bool = bool(ckpt.get("use_velocity", False))
+        self.use_accel: bool = bool(ckpt.get("use_accel", False))
+        self.use_velocity: bool = bool(ckpt.get("use_velocity", False) or self.use_accel)
         self.hips_masked: bool = bool(ckpt.get("hips_masked", self.mode == "full"))
         self.num_classes: int = int(ckpt["num_classes"])
         self.glosses: List[str] = list(ckpt["glosses"])
 
         expected_base = 255 if self.mode == "full" else 126
-        expected_dim = expected_base * 2 if self.use_velocity else expected_base
+        kin_mult = 3 if self.use_accel else (2 if self.use_velocity else 1)
+        expected_dim = expected_base * kin_mult
         if self.input_dim != expected_dim:
             raise ValueError(
                 f"Checkpoint {ckpt_path} dim mismatch: input_dim={self.input_dim} vs expected={expected_dim}"
             )
 
-        self.model = PoseBiLSTM(input_dim=self.input_dim, num_classes=self.num_classes).to(device)
+        self.model = build_model(arch=self.arch, input_dim=self.input_dim, num_classes=self.num_classes).to(device)
         self.model.load_state_dict(ckpt["model_state_dict"])
         self.model.eval()
 
@@ -203,8 +225,8 @@ class SignClassifier:
             seq = seq.astype(np.float32, copy=False)
         if self.hips_masked and self.mode == "full":
             seq = mask_hip_landmarks(seq, "full")
-        if self.use_velocity:
-            seq = append_temporal_velocity(seq)
+        if self.use_velocity or self.use_accel:
+            seq = append_temporal_kinematics(seq, use_velocity=self.use_velocity, use_accel=self.use_accel)
         assert seq.shape == (30, self.input_dim), f"Expected (30, {self.input_dim}), got {seq.shape}"
         return torch.from_numpy(seq).unsqueeze(0).to(self.device)
 
@@ -659,6 +681,107 @@ def draw_stylized_bot(
         _draw_bot_hand(canvas, h_arr, palm_c, fing_c, tip_c, cx=cx, cy=cy, scale=scale)
 
 
+def draw_hand_magnifier_inset(canvas: np.ndarray, vec_255: np.ndarray) -> None:
+    """Draw a crisp 160x140 bottom-right inset zooming 2.2x onto active hand(s) with per-finger colors."""
+    x0 = PANE_W - MAG_W - 10
+    y0 = CANVAS_BOTTOM - MAG_H - 8
+    x1 = x0 + MAG_W
+    y1 = y0 + MAG_H
+
+    roi = np.full((MAG_H, MAG_W, 3), (15, 19, 30), dtype=np.uint8)
+    # Subtle interior crosshair centered in drawable area (y=20..122)
+    cx_roi = MAG_W // 2
+    cy_roi = 71
+    cv2.line(roi, (cx_roi, 20), (cx_roi, 122), (28, 35, 50), 1)
+    cv2.line(roi, (6, cy_roi), (MAG_W - 6, cy_roi), (28, 35, 50), 1)
+
+    l_hand = vec_255[45:108].reshape(21, 3)
+    r_hand = vec_255[108:171].reshape(21, 3)
+    l_ok = bool(np.any(l_hand != 0.0))
+    r_ok = bool(np.any(r_hand != 0.0))
+
+    zoom_scale = BOT_SCALE * MAG_ZOOM  # 2.2x magnification
+    hands_to_draw: List[Tuple[str, np.ndarray]] = []
+    title = "HAND 2.2x"
+
+    if l_ok and r_ok:
+        both_xy = np.concatenate([l_hand[:, :2], r_hand[:, :2]], axis=0)
+        span_x = float(both_xy[:, 0].max() - both_xy[:, 0].min()) * zoom_scale
+        span_y = float(both_xy[:, 1].max() - both_xy[:, 1].min()) * zoom_scale
+        if span_x <= 144.0 and span_y <= 98.0:
+            hands_to_draw = [("L", l_hand), ("R", r_hand)]
+            title = "HANDS 2.2x (L+R)"
+        else:
+            # Focus 2.2x zoom on the higher / more prominent signing hand (lower y = higher on screen)
+            if float(np.mean(l_hand[:, 1])) < float(np.mean(r_hand[:, 1])) - 0.05:
+                hands_to_draw = [("L", l_hand)]
+                title = "HAND 2.2x (L)"
+            else:
+                hands_to_draw = [("R", r_hand)]
+                title = "HAND 2.2x (R)"
+    elif r_ok:
+        hands_to_draw = [("R", r_hand)]
+        title = "HAND 2.2x (R)"
+    elif l_ok:
+        hands_to_draw = [("L", l_hand)]
+        title = "HAND 2.2x (L)"
+
+    if hands_to_draw:
+        all_xy = np.concatenate([h[:, :2] for _, h in hands_to_draw], axis=0)
+        min_xy = all_xy.min(axis=0)
+        max_xy = all_xy.max(axis=0)
+        mid_xy = 0.5 * (min_xy + max_xy)
+        raw_span_x = max(1e-4, float(max_xy[0] - min_xy[0]))
+        raw_span_y = max(1e-4, float(max_xy[1] - min_xy[1]))
+        # Keep true 2.2x zoom unless hand exceeds inset bounds, in which case gently fit inside ROI
+        eff_scale = min(zoom_scale, 138.0 / raw_span_x, 92.0 / raw_span_y)
+
+        for _, hand_xyz in hands_to_draw:
+            rel_xy = hand_xyz[:, :2] - mid_xy
+            px = np.round(cx_roi + rel_xy[:, 0] * eff_scale).astype(np.int32)
+            py = np.round(cy_roi + rel_xy[:, 1] * eff_scale).astype(np.int32)
+            pts = np.stack([px, py], axis=-1)
+
+            # Subtle filled palm silhouette
+            palm_poly = pts[PALM_LOOP].reshape(-1, 1, 2)
+            cv2.fillConvexPoly(roi, palm_poly, (36, 46, 66), cv2.LINE_AA)
+            cv2.polylines(roi, [palm_poly], isClosed=True, color=(92, 112, 146), thickness=1, lineType=cv2.LINE_AA)
+
+            # Color-coded fingers: Thumb=Yellow, Index=Cyan, Middle=Green, Ring=Orange, Pinky=Magenta
+            for f_idx, chain in enumerate(FINGER_CHAINS):
+                col = FINGER_COLORS_BGR[f_idx]
+                # Wrist -> finger base knuckle
+                cv2.line(roi, tuple(pts[0]), tuple(pts[chain[0]]), (14, 18, 28), 4, cv2.LINE_AA)
+                cv2.line(roi, tuple(pts[0]), tuple(pts[chain[0]]), col, 2, cv2.LINE_AA)
+                for seg_i in range(len(chain) - 1):
+                    a, b = chain[seg_i], chain[seg_i + 1]
+                    cv2.line(roi, tuple(pts[a]), tuple(pts[b]), (14, 18, 28), 5, cv2.LINE_AA)
+                    cv2.line(roi, tuple(pts[a]), tuple(pts[b]), col, 3, cv2.LINE_AA)
+                for j_i in chain[:-1]:
+                    cv2.circle(roi, tuple(pts[j_i]), 2, (235, 242, 255), -1, cv2.LINE_AA)
+                # Bright fingertip marker
+                cv2.circle(roi, tuple(pts[chain[-1]]), 4, col, -1, cv2.LINE_AA)
+                cv2.circle(roi, tuple(pts[chain[-1]]), 1, (255, 255, 255), -1, cv2.LINE_AA)
+
+            cv2.circle(roi, tuple(pts[0]), 3, (210, 224, 245), -1, cv2.LINE_AA)
+    else:
+        cv2.putText(roi, "No hand active", (28, 76), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (130, 145, 170), 1)
+
+    # Top header bar inside inset
+    cv2.rectangle(roi, (0, 0), (MAG_W, 18), (28, 38, 56), -1)
+    cv2.putText(roi, title, (7, 13), cv2.FONT_HERSHEY_SIMPLEX, 0.37, (225, 240, 255), 1)
+
+    # Bottom compact 5-finger color key (T=Yellow, I=Cyan, M=Green, R=Orange, P=Magenta)
+    cv2.rectangle(roi, (0, MAG_H - 16), (MAG_W, MAG_H), (22, 28, 42), -1)
+    for f_idx, (lbl, col) in enumerate(zip(FINGER_SHORT_LABELS, FINGER_COLORS_BGR)):
+        lx = 8 + f_idx * 30
+        cv2.circle(roi, (lx + 4, MAG_H - 8), 3, col, -1, cv2.LINE_AA)
+        cv2.putText(roi, lbl, (lx + 10, MAG_H - 4), cv2.FONT_HERSHEY_SIMPLEX, 0.34, col, 1)
+
+    cv2.rectangle(roi, (0, 0), (MAG_W - 1, MAG_H - 1), (102, 136, 188), 1)
+    canvas[y0:y1, x0:x1] = roi
+
+
 def _draw_checkmark(canvas: np.ndarray, x: int, y: int, color: Tuple[int, int, int] = (255, 255, 255)) -> None:
     cv2.line(canvas, (x, y + 5), (x + 4, y + 9), color, 2, cv2.LINE_AA)
     cv2.line(canvas, (x + 4, y + 9), (x + 11, y + 1), color, 2, cv2.LINE_AA)
@@ -920,6 +1043,7 @@ def render_bot_frame(
         bot_layer = canvas.copy()
         draw_stylized_bot(bot_layer, vec_255, cx=BOT_CX, cy=BOT_CY, scale=BOT_SCALE)
         canvas[44:CANVAS_BOTTOM, :] = bot_layer[44:CANVAS_BOTTOM, :]
+        draw_hand_magnifier_inset(canvas, vec_255)
     else:
         cv2.putText(canvas, "Waiting for your sign...", (195, height // 2 - 14), cv2.FONT_HERSHEY_SIMPLEX, 0.68, (130, 235, 190), 2)
         cv2.putText(
@@ -1099,11 +1223,191 @@ def run_verify_render(
     )
     cv2.imwrite("results/plots/debug_mode2_communication.png", np.concatenate([left_m2, right_m2], axis=1))
 
-    # 4. Verify updated checkpoints load cleanly with hip-masking metadata
+    # 4. Verify updated checkpoints load cleanly with architecture & hip-masking metadata
     isl_clf = SignClassifier(isl_ckpt, device)
     asl_clf = SignClassifier(asl_ckpt, device)
-    print(f"[VERIFY] Loaded ISL ({isl_ckpt.name}, hips_masked={isl_clf.hips_masked}) & ASL ({asl_ckpt.name}, vel={asl_clf.use_velocity})")
-    print(f"[VERIFY] Saved bot check -> {out_bot}")
+    print(
+        f"[VERIFY] Loaded ISL ({isl_ckpt.name}, arch={isl_clf.arch}, hips_masked={isl_clf.hips_masked}) "
+        f"& ASL ({asl_ckpt.name}, arch={asl_clf.arch}, vel={asl_clf.use_velocity}, accel={asl_clf.use_accel})"
+    )
+    print(f"[VERIFY] Saved bot + 2.2x magnifier check -> {out_bot}")
+
+
+def _sample_benchmark_frames(max_frames: int = 12) -> List[np.ndarray]:
+    """Load real 640x480 frames from an existing raw video (fallback to synthetic frames if absent)."""
+    frames: List[np.ndarray] = []
+    for root in (Path("data/raw_isl"), Path("data/raw_asl")):
+        if not root.exists():
+            continue
+        for vid in sorted(root.rglob("*")):
+            if vid.suffix.lower() not in (".mp4", ".mov", ".avi", ".mkv"):
+                continue
+            cap = cv2.VideoCapture(str(vid))
+            while len(frames) < max_frames:
+                ok, frm = cap.read()
+                if not ok or frm is None:
+                    break
+                frames.append(cv2.resize(frm, (640, 480), interpolation=cv2.INTER_LINEAR))
+            cap.release()
+            if len(frames) >= max_frames:
+                return frames
+    if not frames:
+        rng = np.random.default_rng(42)
+        for _ in range(max_frames):
+            frames.append(rng.integers(40, 180, size=(480, 640, 3), dtype=np.uint8))
+    return frames
+
+
+def run_headless_benchmark(
+    isl_ckpt: Path,
+    asl_ckpt: Path,
+    device_str: str = "cuda",
+    config_path: Path = Path("configs/concept_map.json"),
+    num_passes: int = 100,
+    out_path: Path = Path("results/smoothness_latency.json"),
+) -> None:
+    """Run 100 headless E2E inference passes on CUDA or CPU-Only and save to smoothness_latency.json."""
+    if device_str == "cuda" and torch.cuda.is_available():
+        device = torch.device("cuda")
+        torch.cuda.reset_peak_memory_stats(device)
+        hw_name = torch.cuda.get_device_name(device)
+    else:
+        device = torch.device("cpu")
+        hw_name = "CPU-Only (0 MB GPU VRAM)"
+
+    concepts = json.loads(config_path.read_text(encoding="utf-8"))
+    by_gloss = {c["gloss"].upper(): (int(c["concept_id"]), c["gloss"].upper(), c["pos_tag"].upper()) for c in concepts}
+    sample_tokens = [by_gloss[w] for w in ["WE", "PAINT", "RED", "HOUSE"]]
+
+    isl_clf = SignClassifier(isl_ckpt, device)
+    asl_clf = SignClassifier(asl_ckpt, device)
+    frames = _sample_benchmark_frames(max_frames=12)
+
+    # Real canonical sequence for realistic classifier & renderer timing
+    seq_255 = load_canonical_pose(45, "isl")
+    seq_126 = seq_255[:, 45:171].copy()
+
+    mp_times: List[float] = []
+    isl_inf_times: List[float] = []
+    asl_inf_times: List[float] = []
+    gram_times: List[float] = []
+    stitch_times: List[float] = []
+    render_times: List[float] = []
+
+    print(
+        f"\n=== HEADLESS E2E BENCHMARK ({num_passes} passes | device={device.type.upper()} | {hw_name}) ===\n"
+        f"  ISL ckpt: {isl_ckpt} (arch={isl_clf.arch}, dim={isl_clf.input_dim})\n"
+        f"  ASL ckpt: {asl_ckpt} (arch={asl_clf.arch}, dim={asl_clf.input_dim})"
+    )
+
+    with mp.solutions.holistic.Holistic(
+        static_image_mode=False,
+        model_complexity=1,
+        refine_face_landmarks=False,
+        min_detection_confidence=0.30,
+        min_tracking_confidence=0.30,
+    ) as holistic:
+        # Warmup passes
+        for i in range(10):
+            _ = extract_frame_with_results(frames[i % len(frames)], holistic)
+            _ = isl_clf.predict_probs(seq_126, seq_255)
+            _ = asl_clf.predict_probs(seq_126, seq_255)
+        if device.type == "cuda":
+            torch.cuda.synchronize(device)
+
+        for i in range(num_passes):
+            frm = frames[i % len(frames)]
+
+            t0 = time.perf_counter()
+            _ = extract_frame_with_results(frm, holistic)
+            mp_times.append((time.perf_counter() - t0) * 1000.0)
+
+            if device.type == "cuda":
+                torch.cuda.synchronize(device)
+            t0 = time.perf_counter()
+            _ = isl_clf.predict_probs(seq_126, seq_255)
+            if device.type == "cuda":
+                torch.cuda.synchronize(device)
+            isl_inf_times.append((time.perf_counter() - t0) * 1000.0)
+
+            t0 = time.perf_counter()
+            _ = asl_clf.predict_probs(seq_126, seq_255)
+            if device.type == "cuda":
+                torch.cuda.synchronize(device)
+            asl_inf_times.append((time.perf_counter() - t0) * 1000.0)
+
+            t0 = time.perf_counter()
+            reordered = reorder_phrase(sample_tokens, direction="asl_to_isl")
+            gram_times.append((time.perf_counter() - t0) * 1000.0)
+
+            t0 = time.perf_counter()
+            stitched, _ = stitch_poses_with_boundaries([t[0] for t in reordered], target_lang="isl", transition_frames=6)
+            stitch_times.append((time.perf_counter() - t0) * 1000.0)
+
+            t0 = time.perf_counter()
+            _ = render_bot_frame(
+                vec_255=stitched[i % len(stitched)],
+                phrase_glosses=[t[1] for t in reordered],
+                active_word_idx=0,
+            )
+            render_times.append((time.perf_counter() - t0) * 1000.0)
+
+    peak_vram_mb = (
+        torch.cuda.max_memory_allocated(device) / (1024 ** 2) if device.type == "cuda" else 0.0
+    )
+    mp_ms = float(np.mean(mp_times))
+    isl_ms = float(np.mean(isl_inf_times))
+    asl_ms = float(np.mean(asl_inf_times))
+    clf_ms = 0.5 * (isl_ms + asl_ms)
+    gram_ms = float(np.mean(gram_times))
+    stitch_ms = float(np.mean(stitch_times))
+    render_ms = float(np.mean(render_times))
+    phrase_e2e_ms = clf_ms + gram_ms + stitch_ms + render_ms
+    total_e2e_ms = mp_ms + phrase_e2e_ms
+    per_frame_ms = mp_ms + render_ms
+    live_fps = 1000.0 / max(per_frame_ms, 1e-6)
+    playback_fps = 1000.0 / max(render_ms, 1e-6)
+
+    entry = {
+        "num_passes": num_passes,
+        "device": device.type,
+        "gpu_name": hw_name,
+        "peak_vram_mb": round(peak_vram_mb, 2),
+        "isl_checkpoint": str(isl_ckpt).replace("\\", "/"),
+        "isl_arch": isl_clf.arch,
+        "asl_checkpoint": str(asl_ckpt).replace("\\", "/"),
+        "asl_arch": asl_clf.arch,
+        "mediapipe_frame_ms": round(mp_ms, 3),
+        "bilstm_inference_ms": round(clf_ms, 3),
+        "isl_inference_ms": round(isl_ms, 3),
+        "asl_inference_ms": round(asl_ms, 3),
+        "grammar_reorder_ms": round(gram_ms, 4),
+        "pose_stitch_ms": round(stitch_ms, 3),
+        "skeleton_render_ms": round(render_ms, 3),
+        "phrase_trigger_e2e_ms": round(phrase_e2e_ms, 3),
+        "total_e2e_ms": round(total_e2e_ms, 3),
+        "per_frame_loop_ms": round(per_frame_ms, 3),
+        "live_fps": round(live_fps, 2),
+        "playback_render_fps": round(playback_fps, 1),
+    }
+
+    existing = json.loads(out_path.read_text(encoding="utf-8")) if out_path.exists() else {}
+    existing[f"latency_{device.type}"] = entry
+    if device.type == "cuda":
+        existing["latency"] = entry
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(existing, indent=2) + "\n", encoding="utf-8")
+
+    print(
+        f"  MediaPipe (640x480) : {mp_ms:.3f} ms\n"
+        f"  Classifier Avg      : {clf_ms:.3f} ms (ISL={isl_ms:.3f} ms, ASL={asl_ms:.3f} ms)\n"
+        f"  Grammar Reorder     : {gram_ms:.4f} ms\n"
+        f"  Cubic-Spline Stitch : {stitch_ms:.3f} ms\n"
+        f"  2.5D Bot + 2.2x Mag : {render_ms:.3f} ms ({playback_fps:.1f} FPS)\n"
+        f"  Phrase Translate E2E: {phrase_e2e_ms:.3f} ms | Full Frame+Translate: {total_e2e_ms:.3f} ms\n"
+        f"  Live Loop FPS       : {live_fps:.2f} FPS | Peak GPU VRAM: {peak_vram_mb:.2f} MB\n"
+        f"  Saved to            : {out_path} (key='latency_{device.type}')"
+    )
 
 
 def run_live_webcam(
@@ -1126,8 +1430,8 @@ def run_live_webcam(
     challenges = load_challenge_phrases()
     test_clips = load_heldout_test_clips(config_path)
 
-    print(f"[MODEL] ISL: {isl_ckpt} (mode={isl_clf.mode}, dim={isl_clf.input_dim}, hips_masked={isl_clf.hips_masked})")
-    print(f"[MODEL] ASL: {asl_ckpt} (mode={asl_clf.mode}, dim={asl_clf.input_dim}, vel={asl_clf.use_velocity})")
+    print(f"[MODEL] ISL: {isl_ckpt} (arch={isl_clf.arch}, mode={isl_clf.mode}, dim={isl_clf.input_dim}, hips_masked={isl_clf.hips_masked})")
+    print(f"[MODEL] ASL: {asl_ckpt} (arch={asl_clf.arch}, mode={asl_clf.mode}, dim={asl_clf.input_dim}, vel={asl_clf.use_velocity}, accel={asl_clf.use_accel})")
 
     cap, used_idx, backend_name = open_webcam(camera_index)
 
@@ -1363,13 +1667,13 @@ def run_live_webcam(
 
     print("\n=== LIGHTWEIGHT .NPY TWO-MODE TRANSLATOR CONTROLS ===")
     print("  [M]         Toggle Mode 1: TRAINING MODE  <->  Mode 2: COMMUNICATION MODE")
-    print("  [SPACE]     Record sign (0.6s countdown -> 2.2s capture -> classify ONCE)")
+    print("  [SPACE]     Start/Stop Toggle Recording (press once to START, again to STOP & classify; max 4.5s)")
     print("  [N / B]     (Training Mode) Next / Previous Target Phrase Challenge")
     print("  [R]         Training: Reset phrase | Comm: Re-record last word")
     print("  [1 / 2 / 3] (Comm Mode) Swap last word to Top-1 / Top-2 / Top-3")
     print("  [BACKSPACE] (Comm Mode) Undo last word (or hold Crossed-Wrists 0.7s)")
     print("  [ENTER]     (Comm Mode) Translate full sentence (or hold Thumbs-Up 0.7s)")
-    print("  [K]         Toggle debug MediaPipe skeleton overlay on webcam (default OFF)")
+    print("  [K]         Toggle debug MediaPipe skeleton overlay on webcam (default ON)")
     print("  [A]         Toggle opt-in Auto Mode | [TAB] Flip ISL <-> ASL | [V] Test clip")
     print("  [P]         Pause/Resume bot | [- / +] Speed (default 0.5x) | [C] Clear | [Q] Quit\n")
 
@@ -1404,30 +1708,20 @@ def run_live_webcam(
                 if rec_state == "IDLE":
                     if app_mode == "training" and challenge_step < len(current_challenge_words()):
                         w_act = current_challenge_words()[challenge_step]
-                        banner_text = f"READY -- Press [SPACE] to sign '{w_act}' (or [A] Auto)"
+                        banner_text = f"READY -- Press [SPACE] to start signing '{w_act}' (or [A] Auto)"
                     else:
-                        banner_text = "READY -- Press [SPACE] to record a sign (or [A] Auto)"
+                        banner_text = "READY -- Press [SPACE] to start signing (or [A] Auto)"
                     banner_color = (145, 235, 190)
-                elif rec_state == "COUNTDOWN":
-                    rem = MANUAL_COUNTDOWN_SEC - (now - state_t0)
-                    if rem <= 0.0:
-                        rec_state = "RECORDING"
-                        state_t0 = now
-                        clear_episode()
-                    else:
-                        banner_text = f"GET READY... {rem:.1f}s"
-                        banner_color = (80, 235, 255)
-                if rec_state == "RECORDING":
+                elif rec_state == "RECORDING":
                     elapsed = now - state_t0
-                    rem = max(0.0, MANUAL_RECORD_SEC - elapsed)
-                    progress_frac = min(1.0, elapsed / MANUAL_RECORD_SEC)
+                    progress_frac = min(1.0, elapsed / MANUAL_MAX_RECORD_SEC)
                     ep_126.append(v126)
                     ep_255.append(v255)
                     ep_lok.append(left_ok)
                     ep_rok.append(right_ok)
-                    banner_text = f"RECORDING SIGN... {rem:.1f}s ({len(ep_255)}f)"
+                    banner_text = f"REC {elapsed:.1f}s / {MANUAL_MAX_RECORD_SEC:.1f}s -- Press [SPACE] when done"
                     banner_color = (85, 95, 255)
-                    if elapsed >= MANUAL_RECORD_SEC:
+                    if elapsed >= MANUAL_MAX_RECORD_SEC:
                         rec_state = "IDLE"
                         progress_frac = None
                         finalize_episode("SPACE EPISODE", is_auto=False)
@@ -1665,11 +1959,16 @@ def run_live_webcam(
             elif key in (ord("k"), ord("K")):
                 show_debug_overlay = not show_debug_overlay
                 print(f"[OVERLAY] Debug skeleton overlay: {'ON' if show_debug_overlay else 'OFF'}")
-            elif key == 32:  # SPACE -> Guided Push-to-Sign
+            elif key == 32:  # SPACE -> Start/Stop Toggle (max 4.5s)
                 if auto_mode:
                     auto_mode = False
-                if rec_state not in ("COUNTDOWN", "RECORDING"):
-                    rec_state = "COUNTDOWN"
+                    rec_state = "IDLE"
+                    clear_episode()
+                if rec_state == "RECORDING":
+                    rec_state = "IDLE"
+                    finalize_episode("SPACE EPISODE", is_auto=False)
+                else:
+                    rec_state = "RECORDING"
                     state_t0 = time.perf_counter()
                     clear_episode()
             elif key in (ord("n"), ord("N")):
@@ -1703,7 +2002,7 @@ def run_live_webcam(
                     if phrase_tokens:
                         phrase_tokens.pop()
                     auto_mode = False
-                    rec_state = "COUNTDOWN"
+                    rec_state = "RECORDING"
                     state_t0 = time.perf_counter()
                     clear_episode()
             elif key in (ord("a"), ord("A")):
@@ -1794,16 +2093,36 @@ def main() -> None:
     parser.add_argument(
         "--base-model",
         action="store_true",
-        help="Ignore checkpoints/{lang}_calibrated.pt and force the base pretrained model.",
+        help="Ignore checkpoints/{lang}_calibrated.pt and force the best/base pretrained model.",
     )
     parser.add_argument("--verify-render", action="store_true")
+    parser.add_argument(
+        "--benchmark-headless",
+        action="store_true",
+        help="Run 100 headless E2E inference passes and log latency/FPS to results/smoothness_latency.json.",
+    )
+    parser.add_argument(
+        "--device",
+        choices=["cuda", "cpu"],
+        default="cuda" if torch.cuda.is_available() else "cpu",
+        help="Device for --benchmark-headless (cuda or cpu-only).",
+    )
+    parser.add_argument("--passes", type=int, default=100, help="Number of headless benchmark passes.")
     args = parser.parse_args()
 
     prefer_cal = not args.base_model
     isl_ckpt = args.isl_ckpt or select_best_checkpoint("isl", prefer_calibrated=prefer_cal)
     asl_ckpt = args.asl_ckpt or select_best_checkpoint("asl", prefer_calibrated=prefer_cal)
 
-    if args.verify_render:
+    if args.benchmark_headless:
+        run_headless_benchmark(
+            isl_ckpt=isl_ckpt,
+            asl_ckpt=asl_ckpt,
+            device_str=args.device,
+            config_path=args.config,
+            num_passes=args.passes,
+        )
+    elif args.verify_render:
         run_verify_render(isl_ckpt=isl_ckpt, asl_ckpt=asl_ckpt, config_path=args.config)
     else:
         run_live_webcam(

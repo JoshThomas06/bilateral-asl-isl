@@ -50,6 +50,7 @@ demo_mod = _load_module("live_demo", "06_live_demo.py")
 stitcher_mod = _load_module("pose_stitcher", "05_pose_stitcher.py")
 
 PoseBiLSTM = train_mod.PoseBiLSTM
+build_model = train_mod.build_model
 PoseSequenceDataset = train_mod.PoseSequenceDataset
 load_concept_map = train_mod.load_concept_map
 load_real_data = train_mod.load_real_data
@@ -368,9 +369,11 @@ def finetune_calibrated_model(
     glosses = [c["gloss"] for c in concept_map]
 
     base_ckpt = torch.load(base_ckpt_path, map_location=device, weights_only=False)
+    arch: str = str(base_ckpt.get("arch", "bilstm"))
     mode: str = base_ckpt["mode"]
     input_dim: int = int(base_ckpt["input_dim"])
     use_velocity: bool = bool(base_ckpt.get("use_velocity", False))
+    use_accel: bool = bool(base_ckpt.get("use_accel", False))
     num_classes: int = int(base_ckpt["num_classes"])
 
     x_cal, y_cal = load_calibration_tensors(lang, mode, cal_root)
@@ -385,15 +388,15 @@ def finetune_calibrated_model(
     x_mix = np.concatenate([x_orig_tr, x_cal_over], axis=0)
     y_mix = np.concatenate([y_orig_tr, y_cal_over], axis=0)
 
-    train_ds = PoseSequenceDataset(x_mix, y_mix, mode=mode, augment=True, use_velocity=use_velocity, seed=seed)
-    test_ds = PoseSequenceDataset(x_orig_te, y_orig_te, mode=mode, augment=False, use_velocity=use_velocity, seed=seed + 1)
-    cal_eval_ds = PoseSequenceDataset(x_cal, y_cal, mode=mode, augment=False, use_velocity=use_velocity, seed=seed + 2)
+    train_ds = PoseSequenceDataset(x_mix, y_mix, mode=mode, augment=True, use_velocity=use_velocity, use_accel=use_accel, seed=seed)
+    test_ds = PoseSequenceDataset(x_orig_te, y_orig_te, mode=mode, augment=False, use_velocity=use_velocity, use_accel=use_accel, seed=seed + 1)
+    cal_eval_ds = PoseSequenceDataset(x_cal, y_cal, mode=mode, augment=False, use_velocity=use_velocity, use_accel=use_accel, seed=seed + 2)
 
     train_loader = DataLoader(train_ds, batch_size=batch_size, shuffle=True, pin_memory=(device.type == "cuda"))
     test_loader = DataLoader(test_ds, batch_size=32, shuffle=False, pin_memory=(device.type == "cuda"))
     cal_loader = DataLoader(cal_eval_ds, batch_size=32, shuffle=False, pin_memory=(device.type == "cuda"))
 
-    model = PoseBiLSTM(input_dim=input_dim, num_classes=num_classes).to(device)
+    model = build_model(arch=arch, input_dim=input_dim, num_classes=num_classes).to(device)
     model.load_state_dict(base_ckpt["model_state_dict"])
 
     criterion = nn.CrossEntropyLoss(label_smoothing=0.05)
@@ -438,10 +441,12 @@ def finetune_calibrated_model(
     torch.save(
         {
             "model_state_dict": model.state_dict(),
+            "arch": arch,
             "lang": lang,
             "mode": mode,
             "input_dim": input_dim,
             "use_velocity": use_velocity,
+            "use_accel": use_accel,
             "hips_masked": (mode == "full"),
             "num_classes": num_classes,
             "glosses": glosses,

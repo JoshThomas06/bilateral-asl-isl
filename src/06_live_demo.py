@@ -1,31 +1,25 @@
-"""Module 6: Two-Mode Live Bidirectional ASL <-> ISL Translator (Training & Communication).
+"""Module 6: Lightweight .npy-Only Two-Mode Live Bidirectional ASL <-> ISL Translator.
 
-Two distinct modes toggled anytime with the [M] key:
-  1. MODE 1 — TRAINING / VERIFICATION MODE (Default):
-     - Displays a Target Phrase Challenge from `configs/grammar_test_phrases.json`
-       (`N` / `B` cycles through 5 built-in phrases) as color-coded word pills:
-         * Completed words: bright GREEN with checkmark
-         * Active word to sign: bright YELLOW/CYAN (`> WORD <`)
-         * Upcoming words: muted gray
-     - Right pane loops the source-language canonical reference skeleton for the
-       active word at readable 0.5x speed.
-     - Recording (`SPACE`) checks if Top-1 or Top-2 matches the active word, marks
-       it GREEN, advances, and upon completing all words automatically plays the
-       full SVO<->SOV reordered + cubic-spline stitched target-language translation
-       with a `PHRASE COMPLETE -- TRANSLATED!` banner.
-  2. MODE 2 — COMMUNICATION MODE:
-     - Distraction-free live translator: Left pane shows webcam + clean skeleton +
-       confirmed input (`YOU SIGNED (<SRC>): ...`) + Top-3 swap chips (`1/2/3`,
-       `R` re-record, `BACKSPACE` or Crossed-Wrists `0.7s` undo).
-     - Right pane shows dedicated live translation output (`TRANSLATION (<TGT>): ...`)
-       and plays the smooth spline-stitched target skeleton immediately after each
-       word or on `ENTER` / Thumbs-Up (`0.7s`).
-
-Anti-Spam Capture Safeguards:
-  - Defaults to MANUAL `SPACE` guided push-to-sign (`0.6s` countdown -> `2.2s` record).
-  - Auto Mode (`A`, opt-in) requires: hands rested/dropped for >= 0.8s before re-arming,
-    confidence >= 0.55 (discards noisy max-timeout clips < 0.55), and a 1.5s pacing
-    cooldown after each sign.
+Features:
+  - 100% lightweight canonical `.npy` pose rendering (zero raw video playback, zero extra VRAM).
+  - 2.5D/3D-shaded Articulated Signing Bot rendered directly from (30, 255) `.npy` keypoints:
+      * Shaded head silhouette + neck + shaded torso trapezoid
+      * Thick rounded capsule arms with z-depth shading & circular joint caps
+      * Depth-sorted filled palm polygons + crisp color-coded articulated fingers
+      * Smooth eyebrow & lip NMM polylines
+  - Webcam-robust MediaPipe Holistic (`480x360`, `model_complexity=1`, `min_conf=0.35`)
+    with hip landmarks (#23, #24) masked identically to `03_train_bilstm.py`.
+  - Clean Communication Mode webcam (no cluttered skeleton over face/body; clean green/red
+    `L-Hand` / `R-Hand` status pills; `[K]` optionally toggles debug skeleton overlay).
+  - Dedicated two-line `CAPTURED (<SRC>)` + natural `ENGLISH: "..."` box below camera
+    powered by deterministic `gloss_to_english()` in `04_grammar_reorder.py`.
+  - Two distinct modes toggled with `[M]`:
+      * Mode 1 — TRAINING MODE (Default): 5 curated phrase challenges with color-coded
+        word pills (`N`/`B` cycle, `R` reset), locked exact `concept_id` lookup (`WE=45.npy`),
+        and automatic full translated target playback on completion.
+      * Mode 2 — COMMUNICATION MODE: Live captured phrase + natural English + immediate
+        spline-stitched target bot playback + hands-free Undo (Crossed-Wrists 0.7s) &
+        Send (Thumbs-Up 0.7s).
 """
 
 from __future__ import annotations
@@ -54,7 +48,6 @@ from mediapipe_utils import (
     DIM_HANDS_TOTAL,
     DIM_UPPER_BODY,
     _resample_sequence,
-    extract_frame,
     extract_frame_with_results,
 )
 
@@ -73,35 +66,43 @@ stitcher_mod = _load_module("pose_stitcher", "05_pose_stitcher.py")
 
 PoseBiLSTM = train_mod.PoseBiLSTM
 append_temporal_velocity = train_mod.append_temporal_velocity
+mask_hip_landmarks = train_mod.mask_hip_landmarks
 reorder_phrase = grammar_mod.reorder_phrase
+gloss_to_english = grammar_mod.gloss_to_english
 stitch_poses_with_boundaries = stitcher_mod.stitch_poses_with_boundaries
 load_canonical_pose = stitcher_mod.load_canonical_pose
 
-# Left-pane clean pose edges (torso + arms ONLY)
-RAW_TORSO_ARM_EDGES = [
-    (11, 12), (11, 13), (13, 15), (12, 14), (14, 16),
-    (11, 23), (12, 24), (23, 24),
-]
+# Optional debug left-pane overlay constants (toggled via [K])
+RAW_TORSO_ARM_EDGES = [(11, 12), (11, 13), (13, 15), (12, 14), (14, 16)]
 RAW_TORSO_ARM_JOINTS = (11, 12, 13, 14, 15, 16)
 RAW_RIGHT_BROW = [70, 63, 105, 66, 107]
 RAW_LEFT_BROW = [336, 296, 334, 293, 300]
 RAW_LIPS_LOOP = [61, 185, 40, 39, 37, 0, 267, 269, 270, 409, 291, 17]
-
-# Right-pane 15 upper-body local edges
-UPPER_BODY_EDGES = [
-    (1, 2), (1, 3), (3, 5), (2, 4), (4, 6),
-    (1, 13), (2, 14), (13, 14),
-]
 HAND_EDGES = list(mp.solutions.hands.HAND_CONNECTIONS)
 
-SKELETON_CX = 320
-SKELETON_CY = 285
-SKELETON_SCALE = 105.0
+# Finger chains for articulated bot hands
+FINGER_CHAINS = [
+    [1, 2, 3, 4],      # Thumb
+    [5, 6, 7, 8],      # Index
+    [9, 10, 11, 12],   # Middle
+    [13, 14, 15, 16],  # Ring
+    [17, 18, 19, 20],  # Pinky
+]
+PALM_LOOP = [0, 1, 5, 9, 13, 17]
+
+# Pane geometry (1280 x 560 split-screen -> 640 x 560 each)
+PANE_W = 640
+PANE_H = 560
+CANVAS_BOTTOM = 452  # y=452..560 is spacious 108px bottom bar (zero text overlap)
+
+BOT_CX = 320
+BOT_CY = 278
+BOT_SCALE = 112.0
 
 SPEED_LEVELS = [0.25, 0.5, 0.6, 0.75, 1.0, 1.5]
-DEFAULT_SPEED_IDX = 1  # 0.5x default for readable reference & target playback
+DEFAULT_SPEED_IDX = 1  # 0.5x readable default
 
-# Episode recording & anti-spam Auto-Mode constants
+# Episode capture & anti-spam Auto-Mode constants
 MANUAL_COUNTDOWN_SEC = 0.6
 MANUAL_RECORD_SEC = 2.2
 AUTO_START_FRAMES = 4
@@ -117,7 +118,6 @@ GESTURE_HOLD_SEC = 0.7
 GESTURE_COOLDOWN_SEC = 1.4
 CONFIRM_FLASH_SEC = 1.6
 
-# 5 curated challenge phrase IDs from configs/grammar_test_phrases.json
 CHALLENGE_PHRASE_IDS = [1, 18, 19, 20, 17]
 
 
@@ -146,7 +146,6 @@ def select_best_checkpoint(lang: str, metrics_path: Path = Path("results/recogni
 
 
 def load_challenge_phrases(phrases_path: Path = Path("configs/grammar_test_phrases.json")) -> List[dict]:
-    """Load 5 built-in bilingual challenge phrases from grammar_test_phrases.json."""
     fallback = [
         {"id": 1, "asl_gloss": ["WE", "PAINT", "HOUSE"], "isl_gloss": ["WE", "HOUSE", "PAINT"]},
         {"id": 18, "asl_gloss": ["SHE", "LOCK", "BIG", "DOOR"], "isl_gloss": ["SHE", "BIG", "DOOR", "LOCK"]},
@@ -163,7 +162,7 @@ def load_challenge_phrases(phrases_path: Path = Path("configs/grammar_test_phras
 
 
 class SignClassifier:
-    """Wrapper around a trained PoseBiLSTM checkpoint (auto-handles full/hands & velocity)."""
+    """Wrapper around PoseBiLSTM checkpoint (auto-handles hip masking, full/hands & velocity)."""
 
     def __init__(self, ckpt_path: Path, device: torch.device) -> None:
         self.ckpt_path = ckpt_path
@@ -173,6 +172,7 @@ class SignClassifier:
         self.mode: str = ckpt["mode"]
         self.input_dim: int = int(ckpt["input_dim"])
         self.use_velocity: bool = bool(ckpt.get("use_velocity", False))
+        self.hips_masked: bool = bool(ckpt.get("hips_masked", self.mode == "full"))
         self.num_classes: int = int(ckpt["num_classes"])
         self.glosses: List[str] = list(ckpt["glosses"])
 
@@ -193,6 +193,8 @@ class SignClassifier:
             seq = _resample_sequence(seq.astype(np.float32, copy=False), 30)
         else:
             seq = seq.astype(np.float32, copy=False)
+        if self.hips_masked and self.mode == "full":
+            seq = mask_hip_landmarks(seq, "full")
         if self.use_velocity:
             seq = append_temporal_velocity(seq)
         assert seq.shape == (30, self.input_dim), f"Expected (30, {self.input_dim}), got {seq.shape}"
@@ -200,8 +202,7 @@ class SignClassifier:
 
     @torch.no_grad()
     def predict_probs(self, seq_126: np.ndarray, seq_255: np.ndarray) -> np.ndarray:
-        tensor = self._prepare_tensor(seq_126, seq_255)
-        logits = self.model(tensor)
+        logits = self.model(self._prepare_tensor(seq_126, seq_255))
         return torch.softmax(logits, dim=-1)[0].cpu().numpy().astype(np.float32, copy=False)
 
     @torch.no_grad()
@@ -225,7 +226,7 @@ def preprocess_episode(
     right_flags: List[bool],
     target_frames: int = 30,
 ) -> Tuple[Optional[np.ndarray], Optional[np.ndarray], int]:
-    """Exact training-matched episode preprocessing (3-frame carry-forward + trim_idle + interp1d)."""
+    """Training-matched episode preprocessing (3-frame carry-forward + hip mask + trim_idle + interp1d)."""
     n = len(frames_255)
     if n == 0:
         return None, None, 0
@@ -240,7 +241,7 @@ def preprocess_episode(
 
     for i in range(n):
         v126 = frames_126[i].copy()
-        v255 = frames_255[i].copy()
+        v255 = mask_hip_landmarks(frames_255[i], "full")
         lok = bool(left_flags[i])
         rok = bool(right_flags[i])
         active_flags.append(lok or rok)
@@ -295,7 +296,6 @@ def is_hand_in_signing_zone(vec_126: np.ndarray, left_ok: bool, right_ok: bool) 
 
 
 def detect_crossed_wrists(vec_126: np.ndarray, left_ok: bool, right_ok: bool) -> bool:
-    """Hands-free UNDO gesture: both wrists crossed close together near chest level."""
     if not (left_ok and right_ok):
         return False
     l_w = vec_126[0:2]
@@ -333,7 +333,6 @@ def _is_single_hand_thumbs_up(hand_21x3: np.ndarray) -> bool:
 
 
 def detect_thumbs_up(vec_126: np.ndarray, left_ok: bool, right_ok: bool) -> bool:
-    """Hands-free TRANSLATE/SEND gesture: clear thumbs-up on one hand."""
     if detect_crossed_wrists(vec_126, left_ok, right_ok):
         return False
     if left_ok and _is_single_hand_thumbs_up(vec_126[:DIM_HAND].reshape(21, 3)):
@@ -402,7 +401,7 @@ def open_webcam(preferred_idx: int = 0) -> Tuple[cv2.VideoCapture, int, str]:
     raise RuntimeError("Could not open any non-black webcam stream across indices 0, 1, 2.")
 
 
-def _draw_hand_clean(frame_bgr: np.ndarray, hand_landmarks, line_col: Tuple[int, int, int], dot_col: Tuple[int, int, int]) -> None:
+def _draw_hand_debug(frame_bgr: np.ndarray, hand_landmarks, line_col: Tuple[int, int, int], dot_col: Tuple[int, int, int]) -> None:
     if hand_landmarks is None:
         return
     h, w = frame_bgr.shape[:2]
@@ -413,7 +412,8 @@ def _draw_hand_clean(frame_bgr: np.ndarray, hand_landmarks, line_col: Tuple[int,
         cv2.circle(frame_bgr, pt, 3, dot_col, -1, cv2.LINE_AA)
 
 
-def draw_live_mediapipe_overlay(frame_bgr: np.ndarray, results) -> None:
+def draw_debug_mediapipe_overlay(frame_bgr: np.ndarray, results) -> None:
+    """Optional debug overlay (toggled via [K]) on un-flipped webcam frame."""
     h, w = frame_bgr.shape[:2]
     if results.pose_landmarks is not None:
         lms = results.pose_landmarks.landmark
@@ -433,8 +433,8 @@ def draw_live_mediapipe_overlay(frame_bgr: np.ndarray, results) -> None:
             if lm.visibility > 0.3:
                 cv2.circle(frame_bgr, (int(round(lm.x * w)), int(round(lm.y * h))), 4, (255, 240, 150), -1, cv2.LINE_AA)
 
-    _draw_hand_clean(frame_bgr, results.left_hand_landmarks, (60, 235, 115), (150, 255, 185))
-    _draw_hand_clean(frame_bgr, results.right_hand_landmarks, (50, 165, 255), (145, 215, 255))
+    _draw_hand_debug(frame_bgr, results.left_hand_landmarks, (60, 235, 115), (150, 255, 185))
+    _draw_hand_debug(frame_bgr, results.right_hand_landmarks, (50, 165, 255), (145, 215, 255))
 
     if results.face_landmarks is not None:
         flms = results.face_landmarks.landmark
@@ -444,68 +444,211 @@ def draw_live_mediapipe_overlay(frame_bgr: np.ndarray, results) -> None:
 
 
 def draw_framing_guide(frame_bgr: np.ndarray) -> None:
-    guide_col = (140, 165, 185)
-    cx, head_cy, rx, ry = 320, 162, 48, 58
+    guide_col = (145, 175, 195)
+    cx, head_cy, rx, ry = 320, 156, 48, 58
     for deg in range(0, 360, 15):
         rad = np.deg2rad(deg)
         cv2.circle(frame_bgr, (int(round(cx + rx * np.cos(rad))), int(round(head_cy + ry * np.sin(rad)))), 1, guide_col, -1, cv2.LINE_AA)
-    sh_y = 252
+    sh_y = 246
     for x in range(185, 456, 14):
         cv2.line(frame_bgr, (x, sh_y), (min(455, x + 6), sh_y), guide_col, 1, cv2.LINE_AA)
     cv2.line(frame_bgr, (185, sh_y - 6), (185, sh_y + 12), guide_col, 1, cv2.LINE_AA)
     cv2.line(frame_bgr, (455, sh_y - 6), (455, sh_y + 12), guide_col, 1, cv2.LINE_AA)
 
 
-def _project_points(pts_xyz: np.ndarray, cx: int = SKELETON_CX, cy: int = SKELETON_CY, scale: float = SKELETON_SCALE) -> np.ndarray:
+def _shade_bgr(base: Tuple[int, int, int], z_val: float) -> Tuple[int, int, int]:
+    """Subtle 2.5D depth shading: closer to camera (negative z) = brighter, farther = darker."""
+    factor = float(np.clip(1.0 - 0.32 * float(z_val), 0.72, 1.28))
+    return tuple(int(np.clip(c * factor, 0, 255)) for c in base)
+
+
+def _project_2d(pts_xyz: np.ndarray, cx: int = BOT_CX, cy: int = BOT_CY, scale: float = BOT_SCALE) -> np.ndarray:
     px = cx + pts_xyz[:, 0] * scale
     py = cy + pts_xyz[:, 1] * scale
     return np.stack([px, py], axis=-1).astype(np.int32)
 
 
-def _draw_skeleton_bones(canvas: np.ndarray, vec_255: np.ndarray, cx: int, cy: int, scale: float) -> None:
+def _draw_capsule(
+    canvas: np.ndarray,
+    p1: Tuple[int, int],
+    p2: Tuple[int, int],
+    fill_col: Tuple[int, int, int],
+    rim_col: Tuple[int, int, int],
+    thickness: int = 16,
+) -> None:
+    cv2.line(canvas, p1, p2, rim_col, thickness + 4, cv2.LINE_AA)
+    cv2.line(canvas, p1, p2, fill_col, thickness, cv2.LINE_AA)
+    # Soft specular highlight slightly offset along capsule
+    hi_col = tuple(min(255, int(c * 1.18)) for c in fill_col)
+    cv2.line(canvas, (p1[0] - 1, p1[1] - 1), (p2[0] - 1, p2[1] - 1), hi_col, max(2, thickness // 4), cv2.LINE_AA)
+
+
+def _draw_bot_hand(
+    canvas: np.ndarray,
+    hand_xyz: np.ndarray,
+    palm_base: Tuple[int, int, int],
+    finger_base: Tuple[int, int, int],
+    tip_col: Tuple[int, int, int],
+    cx: int,
+    cy: int,
+    scale: float,
+) -> None:
+    """Draw a filled shaded palm polygon + crisp color-coded articulated finger bones."""
+    if not np.any(hand_xyz != 0.0):
+        return
+    h_px = _project_2d(hand_xyz, cx=cx, cy=cy, scale=scale)
+    mean_z = float(np.mean(hand_xyz[:, 2]))
+    palm_col = _shade_bgr(palm_base, mean_z)
+    palm_rim = tuple(min(255, int(c * 1.25)) for c in palm_col)
+    bone_col = _shade_bgr(finger_base, mean_z)
+
+    # 1. Filled palm polygon (wrist + 5 MCP knuckles)
+    palm_poly = h_px[PALM_LOOP].reshape(-1, 1, 2)
+    cv2.fillConvexPoly(canvas, palm_poly, palm_col, cv2.LINE_AA)
+    cv2.polylines(canvas, [palm_poly], isClosed=True, color=palm_rim, thickness=2, lineType=cv2.LINE_AA)
+
+    # 2. Crisp articulated finger bones (base slightly thicker than tip)
+    for chain_idx, chain in enumerate(FINGER_CHAINS):
+        # Connect wrist/CMC smoothly for thumb, MCP->PIP->DIP->TIP for all fingers
+        if chain_idx == 0:
+            cv2.line(canvas, tuple(h_px[0]), tuple(h_px[1]), bone_col, 4, cv2.LINE_AA)
+        for seg_i in range(len(chain) - 1):
+            a, b = chain[seg_i], chain[seg_i + 1]
+            thick = 4 if seg_i == 0 else 3
+            cv2.line(canvas, tuple(h_px[a]), tuple(h_px[b]), (25, 32, 44), thick + 2, cv2.LINE_AA)
+            cv2.line(canvas, tuple(h_px[a]), tuple(h_px[b]), bone_col, thick, cv2.LINE_AA)
+
+    # 3. Joint & fingertip dots (distinct thumb/tip highlights for instant handshape clarity)
+    for idx in range(21):
+        is_tip = idx in (4, 8, 12, 16, 20)
+        r = 4 if is_tip else 2
+        col = tip_col if is_tip else palm_rim
+        cv2.circle(canvas, tuple(h_px[idx]), r, col, -1, cv2.LINE_AA)
+
+
+def draw_stylized_bot(
+    canvas: np.ndarray,
+    vec_255: np.ndarray,
+    cx: int = BOT_CX,
+    cy: int = BOT_CY,
+    scale: float = BOT_SCALE,
+) -> None:
+    """Render a sleek 2.5D/3D-shaded articulated signing bot directly from (255,) .npy pose."""
     upper = vec_255[0:45].reshape(15, 3)
     l_hand = vec_255[45:108].reshape(21, 3)
     r_hand = vec_255[108:171].reshape(21, 3)
     face = vec_255[171:255].reshape(28, 3)
 
-    u_px = _project_points(upper, cx=cx, cy=cy, scale=scale) if np.any(upper != 0.0) else None
-    f_px = _project_points(face, cx=cx, cy=cy, scale=scale) if np.any(face != 0.0) else None
+    has_upper = bool(np.any(upper != 0.0))
+    has_face = bool(np.any(face != 0.0))
+    u_px = _project_2d(upper, cx=cx, cy=cy, scale=scale) if has_upper else None
+    f_px = _project_2d(face, cx=cx, cy=cy, scale=scale) if has_face else None
 
     if u_px is not None:
-        sh_mid = ((u_px[1] + u_px[2]) // 2).astype(np.int32)
-        neck_top = f_px[15] if f_px is not None else u_px[0]
-        cv2.line(canvas, tuple(sh_mid), tuple(neck_top), (140, 155, 185), 2, cv2.LINE_AA)
-        for a, b in UPPER_BODY_EDGES:
-            cv2.line(canvas, tuple(u_px[a]), tuple(u_px[b]), (255, 220, 80), 4, cv2.LINE_AA)
-        for idx in (1, 2, 3, 4, 5, 6):
-            cv2.circle(canvas, tuple(u_px[idx]), 5, (255, 245, 160), -1, cv2.LINE_AA)
+        l_sh, r_sh = u_px[1], u_px[2]
+        sh_mid = ((l_sh + r_sh) * 0.5).astype(np.int32)
+        sh_w = max(65.0, float(np.linalg.norm(l_sh - r_sh)))
 
-    if f_px is not None:
-        for chain, is_closed in (
-            ([0, 1, 2, 3, 4], False),
-            ([5, 6, 7, 8, 9], False),
-            ([10, 11], False),
-            ([12, 13], False),
-            (list(range(16, 28)), True),
-        ):
-            poly = f_px[chain].reshape(-1, 1, 2)
-            cv2.polylines(canvas, [poly], isClosed=is_closed, color=(240, 195, 255), thickness=2, lineType=cv2.LINE_AA)
-        for idx in (10, 11, 12, 13, 14, 15):
-            cv2.circle(canvas, tuple(f_px[idx]), 2, (255, 235, 255), -1, cv2.LINE_AA)
+        # 1. Filled shaded torso trapezoid (synthesized cleanly from shoulder width so hips aren't needed)
+        waist_y = int(sh_mid[1] + sh_w * 1.38)
+        waist_hw = int(sh_w * 0.37)
+        sh_left_x = min(int(l_sh[0]), int(r_sh[0]))
+        sh_right_x = max(int(l_sh[0]), int(r_sh[0]))
+        sh_top_y = int(sh_mid[1])
 
-    if np.any(l_hand != 0.0):
-        lh_px = _project_points(l_hand, cx=cx, cy=cy, scale=scale)
-        for a, b in HAND_EDGES:
-            cv2.line(canvas, tuple(lh_px[a]), tuple(lh_px[b]), (75, 255, 125), 3, cv2.LINE_AA)
-        for pt in lh_px:
-            cv2.circle(canvas, tuple(pt), 3, (175, 255, 195), -1, cv2.LINE_AA)
+        torso_poly = np.array(
+            [
+                [sh_left_x - 10, sh_top_y + 4],
+                [sh_right_x + 10, sh_top_y + 4],
+                [int(sh_mid[0]) + waist_hw, waist_y],
+                [int(sh_mid[0]) - waist_hw, waist_y],
+            ],
+            dtype=np.int32,
+        )
+        cv2.fillPoly(canvas, [torso_poly], (44, 58, 84), cv2.LINE_AA)
+        # Inner chest highlight panel for 2.5D volume
+        chest_poly = np.array(
+            [
+                [sh_left_x + 8, sh_top_y + 12],
+                [sh_right_x - 8, sh_top_y + 12],
+                [int(sh_mid[0]) + int(waist_hw * 0.72), waist_y - 12],
+                [int(sh_mid[0]) - int(waist_hw * 0.72), waist_y - 12],
+            ],
+            dtype=np.int32,
+        )
+        cv2.fillPoly(canvas, [chest_poly], (56, 74, 106), cv2.LINE_AA)
+        cv2.polylines(canvas, [torso_poly], isClosed=True, color=(102, 134, 178), thickness=2, lineType=cv2.LINE_AA)
 
-    if np.any(r_hand != 0.0):
-        rh_px = _project_points(r_hand, cx=cx, cy=cy, scale=scale)
-        for a, b in HAND_EDGES:
-            cv2.line(canvas, tuple(rh_px[a]), tuple(rh_px[b]), (55, 175, 255), 3, cv2.LINE_AA)
-        for pt in rh_px:
-            cv2.circle(canvas, tuple(pt), 3, (150, 220, 255), -1, cv2.LINE_AA)
+        # 2. Neck + Filled Shaded Head Silhouette anchored to face landmarks
+        if f_px is not None:
+            head_cx = int(np.mean(f_px[:, 0]))
+            head_cy = int(0.5 * (float(np.min(f_px[:, 1])) + float(f_px[15, 1])))
+            head_rx = max(32, int(sh_w * 0.31))
+            head_ry = max(40, int(max(sh_w * 0.39, (f_px[15, 1] - np.min(f_px[:, 1])) * 0.64)))
+            neck_top = (int(f_px[15, 0]), int(f_px[15, 1] - 4))
+        else:
+            head_cx = int(u_px[0, 0])
+            head_cy = int(u_px[0, 1] - sh_w * 0.08)
+            head_rx = max(32, int(sh_w * 0.31))
+            head_ry = max(40, int(sh_w * 0.39))
+            neck_top = (head_cx, head_cy + head_ry - 6)
+
+        # Neck capsule
+        _draw_capsule(canvas, (int(sh_mid[0]), sh_top_y + 6), neck_top, (84, 98, 126), (48, 58, 78), thickness=18)
+
+        # Shaded head oval + subtle top-left highlight
+        cv2.ellipse(canvas, (head_cx, head_cy), (head_rx + 2, head_ry + 2), 0, 0, 360, (120, 146, 185), -1, cv2.LINE_AA)
+        cv2.ellipse(canvas, (head_cx, head_cy), (head_rx, head_ry), 0, 0, 360, (66, 80, 108), -1, cv2.LINE_AA)
+        cv2.ellipse(
+            canvas,
+            (head_cx - head_rx // 5, head_cy - head_ry // 5),
+            (int(head_rx * 0.68), int(head_ry * 0.68)),
+            0,
+            0,
+            360,
+            (80, 96, 128),
+            -1,
+            cv2.LINE_AA,
+        )
+
+        # Smooth eyebrow, eye, and lip NMM polylines on the head silhouette
+        if f_px is not None:
+            for chain, is_closed, col, thick in (
+                ([0, 1, 2, 3, 4], False, (245, 215, 255), 2),
+                ([5, 6, 7, 8, 9], False, (245, 215, 255), 2),
+                ([10, 11], False, (220, 240, 255), 2),
+                ([12, 13], False, (220, 240, 255), 2),
+                (list(range(16, 28)), True, (235, 175, 225), 2),
+            ):
+                poly = f_px[chain].reshape(-1, 1, 2)
+                cv2.polylines(canvas, [poly], isClosed=is_closed, color=col, thickness=thick, lineType=cv2.LINE_AA)
+            cv2.circle(canvas, tuple(f_px[14]), 2, (205, 220, 245), -1, cv2.LINE_AA)
+
+        # 3. Thick Rounded Capsule Arms (sorted by average arm z-depth so nearer arm renders in front)
+        arms = [
+            ("left", 1, 3, 5, (72, 165, 132), (105, 215, 175)),
+            ("right", 2, 4, 6, (165, 130, 68), (220, 180, 105)),
+        ]
+        arms.sort(key=lambda a: float(upper[a[2], 2] + upper[a[3], 2]), reverse=True)  # Farther first
+        for _, sh_i, el_i, wr_i, arm_base, cap_col in arms:
+            z_up = 0.5 * (float(upper[sh_i, 2]) + float(upper[el_i, 2]))
+            z_lo = 0.5 * (float(upper[el_i, 2]) + float(upper[wr_i, 2]))
+            c_up = _shade_bgr(arm_base, z_up)
+            c_lo = _shade_bgr(arm_base, z_lo)
+            _draw_capsule(canvas, tuple(u_px[sh_i]), tuple(u_px[el_i]), c_up, (30, 38, 54), thickness=15)
+            _draw_capsule(canvas, tuple(u_px[el_i]), tuple(u_px[wr_i]), c_lo, (30, 38, 54), thickness=13)
+            for j_i, r in ((sh_i, 9), (el_i, 8), (wr_i, 7)):
+                cv2.circle(canvas, tuple(u_px[j_i]), r + 2, (30, 38, 54), -1, cv2.LINE_AA)
+                cv2.circle(canvas, tuple(u_px[j_i]), r, _shade_bgr(cap_col, float(upper[j_i, 2])), -1, cv2.LINE_AA)
+
+    # 4. Filled Palm Polygons + Articulated Fingers (z-sorted so nearer hand draws on top)
+    hand_specs = [
+        (l_hand, (50, 168, 95), (85, 245, 140), (195, 255, 215)),   # L-Hand: emerald green
+        (r_hand, (45, 135, 215), (75, 185, 255), (185, 232, 255)),  # R-Hand: warm amber-orange
+    ]
+    hand_specs.sort(key=lambda hs: float(np.mean(hs[0][:, 2])) if np.any(hs[0] != 0.0) else 99.0, reverse=True)
+    for h_arr, palm_c, fing_c, tip_c in hand_specs:
+        _draw_bot_hand(canvas, h_arr, palm_c, fing_c, tip_c, cx=cx, cy=cy, scale=scale)
 
 
 def _draw_checkmark(canvas: np.ndarray, x: int, y: int, color: Tuple[int, int, int] = (255, 255, 255)) -> None:
@@ -542,6 +685,7 @@ def compose_left_pane(
     left_ok: bool,
     right_ok: bool,
     auto_mode: bool,
+    show_debug_overlay: bool,
     avg_fps: float,
     banner_text: str,
     banner_color: Tuple[int, int, int],
@@ -554,22 +698,22 @@ def compose_left_pane(
     flash_text: str,
     flash_color: Tuple[int, int, int],
     flash_icon: str,
-    # Training mode props
     challenge_idx: int,
     challenge_total: int,
     challenge_words: List[str],
     challenge_step: int,
-    # Communication mode props
     phrase_tokens: List[Tuple[int, str, str]],
+    english_sentence: str,
     last_top3: List[Tuple[int, str, float]],
 ) -> np.ndarray:
-    """Render the clean, zero-overlap 640x540 left pane for either Training or Communication mode."""
+    """Render clean 640x560 left pane with dedicated Captured + Natural English box."""
     src_lang = "ASL" if direction == "asl_to_isl" else "ISL"
-    left = np.full((540, 640, 3), (20, 24, 34), dtype=np.uint8)
-    left[0:480, 0:640] = display_frame
+    left = np.full((PANE_H, PANE_W, 3), (20, 24, 34), dtype=np.uint8)
+    cam_view = cv2.resize(display_frame, (PANE_W, CANVAS_BOTTOM), interpolation=cv2.INTER_LINEAR)
+    left[0:CANVAS_BOTTOM, 0:PANE_W] = cam_view
 
-    # 1. Prominent Top Mode Tab Bar (y=0..32)
-    cv2.rectangle(left, (0, 0), (640, 32), (16, 20, 30), -1)
+    # 1. Top Mode Tab Bar (y=0..32)
+    cv2.rectangle(left, (0, 0), (PANE_W, 32), (16, 20, 30), -1)
     t1_bg = (165, 115, 25) if app_mode == "training" else (32, 38, 52)
     t2_bg = (45, 135, 78) if app_mode == "communication" else (32, 38, 52)
     t1_fg = (255, 255, 255) if app_mode == "training" else (150, 162, 182)
@@ -581,143 +725,159 @@ def compose_left_pane(
     cv2.putText(left, "2: COMMUNICATION MODE", (282, 21), cv2.FONT_HERSHEY_SIMPLEX, 0.48, t2_fg, 2 if app_mode == "communication" else 1)
     cv2.putText(left, f"{avg_fps:4.1f} FPS", (546, 21), cv2.FONT_HERSHEY_SIMPLEX, 0.48, (130, 245, 175), 2)
 
-    # 2. Compact Status Strip (y=32..84)
+    # 2. Compact Status Strip with Clean Green/Red Hand Status Pills (y=32..86)
     overlay = left.copy()
-    cv2.rectangle(overlay, (0, 32), (640, 84), (20, 24, 36), -1)
+    cv2.rectangle(overlay, (0, 32), (PANE_W, 86), (20, 24, 36), -1)
     cv2.addWeighted(overlay, 0.80, left, 0.20, 0, left)
 
-    dir_txt = "ASL -> ISL (SVO -> SOV)" if direction == "asl_to_isl" else "ISL -> ASL (SOV -> SVO)"
-    lh_col = (80, 255, 120) if left_ok else (120, 125, 145)
-    rh_col = (70, 185, 255) if right_ok else (120, 125, 145)
-    cap_txt = "AUTO" if auto_mode else "MANUAL [SPACE]"
-    cv2.putText(left, dir_txt, (12, 52), cv2.FONT_HERSHEY_SIMPLEX, 0.48, (110, 240, 200), 2)
-    cv2.putText(left, f"L:{'OK' if left_ok else 'NO'}", (245, 52), cv2.FONT_HERSHEY_SIMPLEX, 0.46, lh_col, 2)
-    cv2.putText(left, f"R:{'OK' if right_ok else 'NO'}", (305, 52), cv2.FONT_HERSHEY_SIMPLEX, 0.46, rh_col, 2)
-    cv2.putText(left, f"| Cap: {cap_txt}", (368, 52), cv2.FONT_HERSHEY_SIMPLEX, 0.46, (215, 225, 242), 1)
-    cv2.putText(left, banner_text[:68], (12, 74), cv2.FONT_HERSHEY_SIMPLEX, 0.48, banner_color, 2)
+    dir_txt = "ASL -> ISL" if direction == "asl_to_isl" else "ISL -> ASL"
+    cv2.putText(left, dir_txt, (12, 53), cv2.FONT_HERSHEY_SIMPLEX, 0.50, (110, 240, 200), 2)
 
-    # Active recording progress bar & frame border
+    # Clean green/red L-Hand & R-Hand pills
+    l_pill_bg = (35, 145, 72) if left_ok else (50, 50, 150)
+    r_pill_bg = (35, 145, 72) if right_ok else (50, 50, 150)
+    cv2.rectangle(left, (120, 37), (222, 57), l_pill_bg, -1)
+    cv2.putText(left, f"L-Hand: {'OK' if left_ok else 'NO'}", (127, 52), cv2.FONT_HERSHEY_SIMPLEX, 0.43, (255, 255, 255), 1)
+    cv2.rectangle(left, (230, 37), (332, 57), r_pill_bg, -1)
+    cv2.putText(left, f"R-Hand: {'OK' if right_ok else 'NO'}", (237, 52), cv2.FONT_HERSHEY_SIMPLEX, 0.43, (255, 255, 255), 1)
+
+    cap_txt = "AUTO" if auto_mode else "MANUAL"
+    ov_txt = "ON" if show_debug_overlay else "OFF"
+    cv2.putText(left, f"Cap: {cap_txt} | [K] Skel:{ov_txt}", (344, 52), cv2.FONT_HERSHEY_SIMPLEX, 0.43, (210, 222, 240), 1)
+    cv2.putText(left, banner_text[:68], (12, 76), cv2.FONT_HERSHEY_SIMPLEX, 0.48, banner_color, 2)
+
     if progress_frac is not None:
-        cv2.rectangle(left, (0, 80), (640, 86), (45, 45, 60), -1)
-        cv2.rectangle(left, (0, 80), (int(640 * progress_frac), 86), (65, 75, 255), -1)
-        cv2.rectangle(left, (2, 87), (638, 453), (65, 75, 255), 3)
+        cv2.rectangle(left, (0, 82), (PANE_W, 88), (45, 45, 60), -1)
+        cv2.rectangle(left, (0, 82), (int(PANE_W * progress_frac), 88), (65, 75, 255), -1)
+        cv2.rectangle(left, (2, 89), (PANE_W - 2, CANVAS_BOTTOM - 2), (65, 75, 255), 3)
     elif rec_state == "COUNTDOWN":
-        cv2.rectangle(left, (2, 87), (638, 453), (70, 225, 255), 3)
+        cv2.rectangle(left, (2, 89), (PANE_W - 2, CANVAS_BOTTOM - 2), (70, 225, 255), 3)
 
-    # Hands-free gesture hold bar OR flash banner (y=92..126)
     if gesture_hold_label:
-        gy = 92
+        gy = 94
         cv2.rectangle(left, (16, gy), (624, gy + 32), (24, 30, 44), -1)
         cv2.rectangle(left, (16, gy), (16 + int(608 * gesture_hold_frac), gy + 32), gesture_hold_col, -1)
         cv2.rectangle(left, (16, gy), (624, gy + 32), (240, 248, 255), 1)
         cv2.putText(left, gesture_hold_label, (28, gy + 22), cv2.FONT_HERSHEY_SIMPLEX, 0.50, (15, 20, 28), 2)
     elif flash_active and flash_text:
-        _draw_flash_banner(left, flash_text, flash_color, icon=flash_icon, y_top=92)
+        _draw_flash_banner(left, flash_text, flash_color, icon=flash_icon, y_top=94)
 
-    # 3. Clean 3-Row Bottom Bar (y=454..540) — Zero Overlapping Text
-    cv2.rectangle(left, (0, 454), (640, 540), (22, 27, 40), -1)
-    cv2.line(left, (0, 454), (640, 454), (55, 65, 88), 1)
+    # 3. Spacious Bottom Panel (y=452..560, height 108px)
+    cv2.rectangle(left, (0, CANVAS_BOTTOM), (PANE_W, PANE_H), (22, 27, 40), -1)
+    cv2.line(left, (0, CANVAS_BOTTOM), (PANE_W, CANVAS_BOTTOM), (60, 72, 98), 1)
 
     if app_mode == "training":
-        # Row 1 (y=460..488): Target Phrase Challenge Status Pills
+        # Row 1: Target Phrase Challenge Status Pills
         lbl = f"CHALLENGE ({challenge_idx+1}/{challenge_total}):"
-        cv2.putText(left, lbl, (10, 479), cv2.FONT_HERSHEY_SIMPLEX, 0.46, (185, 200, 222), 1)
+        cv2.putText(left, lbl, (10, 476), cv2.FONT_HERSHEY_SIMPLEX, 0.46, (185, 200, 222), 1)
         x_cur = 152
         for idx, word in enumerate(challenge_words):
             if idx < challenge_step:
-                # Completed word -> bright GREEN pill with checkmark
-                pill_txt = word
-                p_w = len(pill_txt) * 10 + 26
-                cv2.rectangle(left, (x_cur, 461), (min(632, x_cur + p_w), 486), (38, 155, 78), -1)
-                _draw_checkmark(left, x_cur + 6, 469, (255, 255, 255))
-                cv2.putText(left, pill_txt, (x_cur + 21, 479), cv2.FONT_HERSHEY_SIMPLEX, 0.48, (255, 255, 255), 2)
+                p_w = len(word) * 10 + 28
+                cv2.rectangle(left, (x_cur, 458), (min(632, x_cur + p_w), 483), (38, 155, 78), -1)
+                _draw_checkmark(left, x_cur + 6, 466, (255, 255, 255))
+                cv2.putText(left, word, (x_cur + 23, 476), cv2.FONT_HERSHEY_SIMPLEX, 0.48, (255, 255, 255), 2)
             elif idx == challenge_step:
-                # Current active word -> bright YELLOW/CYAN pill
                 pill_txt = f"> {word} <"
                 p_w = len(pill_txt) * 9 + 16
-                cv2.rectangle(left, (x_cur, 461), (min(632, x_cur + p_w), 486), (45, 195, 235), -1)
-                cv2.putText(left, pill_txt, (x_cur + 8, 479), cv2.FONT_HERSHEY_SIMPLEX, 0.48, (15, 20, 28), 2)
+                cv2.rectangle(left, (x_cur, 458), (min(632, x_cur + p_w), 483), (45, 195, 235), -1)
+                cv2.putText(left, pill_txt, (x_cur + 8, 476), cv2.FONT_HERSHEY_SIMPLEX, 0.48, (15, 20, 28), 2)
             else:
-                # Upcoming word -> muted gray pill
-                pill_txt = word
-                p_w = len(pill_txt) * 9 + 14
-                cv2.rectangle(left, (x_cur, 461), (min(632, x_cur + p_w), 486), (44, 50, 66), -1)
-                cv2.putText(left, pill_txt, (x_cur + 7, 479), cv2.FONT_HERSHEY_SIMPLEX, 0.46, (160, 170, 190), 1)
+                p_w = len(word) * 9 + 14
+                cv2.rectangle(left, (x_cur, 458), (min(632, x_cur + p_w), 483), (44, 50, 66), -1)
+                cv2.putText(left, word, (x_cur + 7, 476), cv2.FONT_HERSHEY_SIMPLEX, 0.46, (160, 170, 190), 1)
             x_cur += p_w + 8
 
-        # Row 2 (y=493..514): Top-3 feedback chips or prompt
+        # Row 2: Natural English meaning of the target challenge
+        cv2.putText(
+            left,
+            f'ENGLISH: "{english_sentence}"' if english_sentence else 'ENGLISH: --',
+            (10, 505),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.50,
+            (140, 245, 200),
+            1,
+        )
+
+        # Row 3: Top-3 feedback chips
         if last_top3:
             x_chip = 10
             for idx, (_, g, c) in enumerate(last_top3):
                 chip = f"#{idx+1} {g} {c*100:.0f}%"
                 c_w = len(chip) * 8 + 14
                 bg = (42, 115, 72) if idx == 0 else (40, 48, 66)
-                cv2.rectangle(left, (x_chip, 493), (min(630, x_chip + c_w), 513), bg, -1)
-                cv2.putText(left, chip, (x_chip + 6, 507), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (240, 246, 255), 1)
+                cv2.rectangle(left, (x_chip, 514), (min(630, x_chip + c_w), 534), bg, -1)
+                cv2.putText(left, chip, (x_chip + 6, 528), cv2.FONT_HERSHEY_SIMPLEX, 0.41, (240, 246, 255), 1)
                 x_chip += c_w + 8
         else:
             msg = (
-                "PHRASE COMPLETE! Press [N] for next challenge or [R] to replay."
+                "PHRASE COMPLETE! Press [N] next challenge or [R] replay."
                 if challenge_step >= len(challenge_words)
-                else f"Watch the right pane, then press [SPACE] to sign '{challenge_words[challenge_step]}'."
+                else f"Watch the bot on the right, then press [SPACE] to sign '{challenge_words[challenge_step]}'."
             )
-            cv2.putText(left, msg[:76], (10, 507), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (165, 210, 245), 1)
+            cv2.putText(left, msg[:78], (10, 528), cv2.FONT_HERSHEY_SIMPLEX, 0.41, (165, 210, 245), 1)
 
-        # Row 3 (y=531): Compact key legend
+        # Row 4: Key legend
         cv2.putText(
             left,
-            "[M] Comm Mode  [SPACE] Record  [N/B] Next/Prev  [R] Reset  [TAB] Lang  [A] Auto  [V] Test  [Q] Quit",
-            (8, 531),
+            "[M] Comm Mode  [SPACE] Record  [N/B] Challenge  [R] Reset  [TAB] Lang  [K] Skel  [V] Test  [Q] Quit",
+            (8, 551),
             cv2.FONT_HERSHEY_SIMPLEX,
             0.34,
             (175, 188, 210),
             1,
         )
     else:
-        # MODE 2 — COMMUNICATION MODE
-        # Row 1 (y=479): Confirmed User Input ONLY
-        if phrase_tokens:
-            signed_str = " ".join(f"[{i+1}. {t[1]}]" for i, t in enumerate(phrase_tokens))
-        else:
-            signed_str = "(empty -- press SPACE to sign)"
+        # MODE 2 — COMMUNICATION MODE: Dedicated Two-Line Captured + Natural English Box
+        cap_words = "  ".join(t[1] for t in phrase_tokens) if phrase_tokens else "(empty -- press SPACE to sign)"
         cv2.putText(
             left,
-            f"YOU SIGNED ({src_lang}): {signed_str[:46]}",
-            (10, 479),
+            f"CAPTURED ({src_lang}): {cap_words[:48]}",
+            (10, 474),
             cv2.FONT_HERSHEY_SIMPLEX,
             0.52,
             (255, 234, 130),
             2,
         )
+        eng_disp = f'ENGLISH: "{english_sentence}"' if english_sentence else 'ENGLISH: "..."'
+        cv2.putText(
+            left,
+            eng_disp[:62],
+            (10, 500),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.52,
+            (120, 248, 190),
+            2,
+        )
 
-        # Row 2 (y=493..513): Top-3 swap chips OR hands-free hint
+        # Row 3: Top-3 swap chips OR hands-free gesture guide
         if last_top3:
             x_chip = 10
             for idx, (_, g, c) in enumerate(last_top3):
                 chip = f"[{idx+1}] {g} {c*100:.0f}%"
                 c_w = len(chip) * 8 + 14
                 bg = (42, 118, 72) if idx == 0 else (40, 48, 66)
-                cv2.rectangle(left, (x_chip, 493), (min(630, x_chip + c_w), 513), bg, -1)
-                cv2.putText(left, chip, (x_chip + 6, 507), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (240, 246, 255), 1)
+                cv2.rectangle(left, (x_chip, 511), (min(630, x_chip + c_w), 531), bg, -1)
+                cv2.putText(left, chip, (x_chip + 6, 525), cv2.FONT_HERSHEY_SIMPLEX, 0.41, (240, 246, 255), 1)
                 x_chip += c_w + 8
         else:
             cv2.putText(
                 left,
                 "Hands-free: Cross-Wrists (0.7s) = Undo  |  Thumbs-Up (0.7s) = Translate",
-                (10, 507),
+                (10, 525),
                 cv2.FONT_HERSHEY_SIMPLEX,
                 0.41,
                 (155, 198, 232),
                 1,
             )
 
-        # Row 3 (y=531): Compact key legend
+        # Row 4: Key legend
         cv2.putText(
             left,
-            "[M] Train Mode [SPACE] Rec [R] Re-Rec [1-3] Swap [BKSP] Undo [ENTER] Send [TAB] Lang [C] Clr",
-            (8, 531),
+            "[M] Train [SPACE] Rec [R] Re-Rec [1-3] Swap [BKSP] Undo [ENTER] Translate [TAB] Lang [K] Skel [C] Clr",
+            (8, 551),
             cv2.FONT_HERSHEY_SIMPLEX,
-            0.34,
+            0.33,
             (175, 188, 210),
             1,
         )
@@ -725,11 +885,11 @@ def compose_left_pane(
     return left
 
 
-def render_skeleton_frame(
+def render_bot_frame(
     vec_255: Optional[np.ndarray],
-    width: int = 640,
-    height: int = 540,
-    header_text: str = "Target Skeleton Output",
+    width: int = PANE_W,
+    height: int = PANE_H,
+    header_text: str = "Target Signing Bot",
     header_bg: Tuple[int, int, int] = (28, 34, 48),
     subtitle_prefix: str = "TRANSLATION",
     phrase_glosses: Optional[List[str]] = None,
@@ -739,17 +899,19 @@ def render_skeleton_frame(
     speed_text: str = "Speed: 0.5x",
     paused: bool = False,
     status_badge: str = "",
-    status_badge_col: Tuple[int, int, int] = (80, 245, 145),
+    status_badge_col: Tuple[int, int, int] = (85, 245, 155),
 ) -> np.ndarray:
-    """Render clean, zero-overlap 640x540 right-pane skeleton & translation output."""
+    """Render clean 640x560 right-pane 2.5D/3D-shaded articulated signing bot."""
     canvas = np.full((height, width, 3), (18, 22, 32), dtype=np.uint8)
-    cv2.line(canvas, (SKELETON_CX, 48), (SKELETON_CX, height - 88), (30, 36, 50), 1)
-    cv2.line(canvas, (20, SKELETON_CY), (width - 20, SKELETON_CY), (30, 36, 50), 1)
+    # Subtle radial stage backdrop
+    cv2.ellipse(canvas, (BOT_CX, BOT_CY + 10), (220, 175), 0, 0, 360, (24, 30, 44), -1, cv2.LINE_AA)
+    cv2.line(canvas, (BOT_CX, 48), (BOT_CX, CANVAS_BOTTOM - 4), (32, 39, 56), 1)
+    cv2.line(canvas, (24, BOT_CY), (width - 24, BOT_CY), (32, 39, 56), 1)
 
     if vec_255 is not None and vec_255.shape[0] == 255:
-        body_layer = canvas.copy()
-        _draw_skeleton_bones(body_layer, vec_255, cx=SKELETON_CX, cy=SKELETON_CY, scale=SKELETON_SCALE)
-        canvas[44 : height - 86, :] = body_layer[44 : height - 86, :]
+        bot_layer = canvas.copy()
+        draw_stylized_bot(bot_layer, vec_255, cx=BOT_CX, cy=BOT_CY, scale=BOT_SCALE)
+        canvas[44:CANVAS_BOTTOM, :] = bot_layer[44:CANVAS_BOTTOM, :]
     else:
         cv2.putText(canvas, "Waiting for your sign...", (195, height // 2 - 14), cv2.FONT_HERSHEY_SIMPLEX, 0.68, (130, 235, 190), 2)
         cv2.putText(
@@ -762,48 +924,47 @@ def render_skeleton_frame(
             1,
         )
 
-    # Top status bar (y=0..44)
+    # Top header bar (y=0..44)
     cv2.rectangle(canvas, (0, 0), (width, 44), header_bg, -1)
     cv2.putText(canvas, header_text[:40], (14, 28), cv2.FONT_HERSHEY_SIMPLEX, 0.56, (242, 246, 255), 2)
     spd_label = f"{speed_text} [PAUSED]" if paused else speed_text
     spd_col = (95, 195, 255) if paused else (110, 245, 165)
     cv2.putText(canvas, spd_label, (width - 210 if paused else width - 135, 28), cv2.FONT_HERSHEY_SIMPLEX, 0.50, spd_col, 2)
 
-    # Legend (y=62) + optional badge (y=86)
-    cv2.putText(canvas, "Body", (14, 62), cv2.FONT_HERSHEY_SIMPLEX, 0.43, (255, 220, 80), 1)
-    cv2.putText(canvas, "L-Hand", (64, 62), cv2.FONT_HERSHEY_SIMPLEX, 0.43, (75, 255, 125), 1)
-    cv2.putText(canvas, "R-Hand", (130, 62), cv2.FONT_HERSHEY_SIMPLEX, 0.43, (55, 175, 255), 1)
-    cv2.putText(canvas, "Face NMM", (196, 62), cv2.FONT_HERSHEY_SIMPLEX, 0.43, (245, 200, 255), 1)
+    # Color key + optional spline transition pill + status badge
+    cv2.putText(canvas, "L-Hand", (14, 62), cv2.FONT_HERSHEY_SIMPLEX, 0.43, (85, 245, 140), 1)
+    cv2.putText(canvas, "R-Hand", (82, 62), cv2.FONT_HERSHEY_SIMPLEX, 0.43, (75, 185, 255), 1)
+    cv2.putText(canvas, "Face NMM", (150, 62), cv2.FONT_HERSHEY_SIMPLEX, 0.43, (245, 210, 255), 1)
 
     if is_transition:
         cv2.rectangle(canvas, (width - 204, 48), (width - 10, 72), (45, 105, 165), -1)
         cv2.putText(canvas, "CUBIC-SPLINE BLEND", (width - 194, 65), cv2.FONT_HERSHEY_SIMPLEX, 0.46, (245, 250, 255), 1)
 
     if status_badge:
-        cv2.rectangle(canvas, (10, 76), (630, 106), (26, 36, 52), -1)
-        cv2.putText(canvas, status_badge[:62], (18, 96), cv2.FONT_HERSHEY_SIMPLEX, 0.48, status_badge_col, 2)
+        cv2.rectangle(canvas, (10, 74), (630, 102), (24, 34, 50), -1)
+        cv2.putText(canvas, status_badge[:64], (18, 93), cv2.FONT_HERSHEY_SIMPLEX, 0.47, status_badge_col, 2)
 
-    # Bottom Output Bar (y=454..540) — matches left pane height cleanly
-    cv2.rectangle(canvas, (0, 454), (width, height), (24, 29, 42), -1)
-    cv2.line(canvas, (0, 454), (width, 454), (55, 65, 88), 1)
+    # Bottom Output Bar (y=452..560, matches left pane height)
+    cv2.rectangle(canvas, (0, CANVAS_BOTTOM), (width, height), (24, 29, 42), -1)
+    cv2.line(canvas, (0, CANVAS_BOTTOM), (width, CANVAS_BOTTOM), (60, 72, 98), 1)
 
-    cv2.putText(canvas, f"{subtitle_prefix}:", (14, 476), cv2.FONT_HERSHEY_SIMPLEX, 0.44, (160, 180, 210), 1)
+    cv2.putText(canvas, f"{subtitle_prefix}:", (14, 476), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (160, 180, 210), 1)
     if phrase_glosses:
         x_cursor = 14
         for idx, g in enumerate(phrase_glosses):
             color = (85, 250, 165) if idx == active_word_idx else (225, 230, 242)
             thickness = 2 if idx == active_word_idx else 1
-            cv2.putText(canvas, g, (x_cursor, 506), cv2.FONT_HERSHEY_SIMPLEX, 0.66, color, thickness)
-            x_cursor += int(len(g) * 14 + 20)
+            cv2.putText(canvas, g, (x_cursor, 512), cv2.FONT_HERSHEY_SIMPLEX, 0.72, color, thickness)
+            x_cursor += int(len(g) * 15 + 22)
     else:
-        cv2.putText(canvas, "--", (14, 506), cv2.FONT_HERSHEY_SIMPLEX, 0.64, (145, 155, 175), 1)
+        cv2.putText(canvas, "--", (14, 512), cv2.FONT_HERSHEY_SIMPLEX, 0.68, (145, 155, 175), 1)
 
     footer_txt = (
         f"E2E: {latency_ms:.2f} ms | [P] Pause  [-/+] Speed  [V] Test Clip  [D] Demo"
         if latency_ms is not None
         else "[P] Pause  [-/+] Speed  [V] Verify Real Test Clip  [D] Manual Demo"
     )
-    cv2.putText(canvas, footer_txt, (14, 531), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (165, 190, 220), 1)
+    cv2.putText(canvas, footer_txt, (14, 551), cv2.FONT_HERSHEY_SIMPLEX, 0.41, (165, 190, 220), 1)
     return canvas
 
 
@@ -812,26 +973,49 @@ def run_verify_render(
     asl_ckpt: Path,
     config_path: Path = Path("configs/concept_map.json"),
 ) -> None:
-    """Render BOTH Mode 1 (Training) and Mode 2 (Communication) 1280x540 frames to verify zero text overlap."""
+    """Verify the 2.5D bot on WE (45.npy), gloss_to_english(), and both full mode layouts."""
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     concepts = json.loads(config_path.read_text(encoding="utf-8"))
     by_gloss = {c["gloss"].upper(): (int(c["concept_id"]), c["gloss"].upper(), c["pos_tag"].upper()) for c in concepts}
     challenges = load_challenge_phrases()
 
-    # Load one real frame as left-pane background
-    sample_videos = sorted(Path("data/raw_isl").rglob("*.MOV"))[:1]
-    bg = np.full((480, 640, 3), (38, 44, 58), dtype=np.uint8)
-    if sample_videos:
-        cap = cv2.VideoCapture(str(sample_videos[0]))
-        ok, fr = cap.read()
-        cap.release()
-        if ok and fr is not None:
-            bg = cv2.resize(fr, (640, 480))
+    # 1. Verify exact concept_id lookup & gloss_to_english()
+    assert by_gloss["WE"][0] == 45, f"Expected WE=45, got {by_gloss['WE']}"
+    assert by_gloss["PAINT"][0] == 30, f"Expected PAINT=30, got {by_gloss['PAINT']}"
+
+    e1 = gloss_to_english([by_gloss[w] for w in ["WE", "HOUSE", "PAINT"]], source_lang="isl")
+    e2 = gloss_to_english([by_gloss[w] for w in ["SHE", "BIG", "DOOR", "LOCK"]], source_lang="isl")
+    e3 = gloss_to_english([by_gloss[w] for w in ["YOU", "GOOD", "BOOK", "SIGN"]], source_lang="isl")
+    e4 = gloss_to_english([by_gloss[w] for w in ["BROTHER", "NEW", "CAR", "DREAM"]], source_lang="isl")
+    print(f"[VERIFY ENGLISH] WE HOUSE PAINT     -> {e1}")
+    print(f"[VERIFY ENGLISH] SHE BIG DOOR LOCK  -> {e2}")
+    print(f"[VERIFY ENGLISH] YOU GOOD BOOK SIGN -> {e3}")
+    print(f"[VERIFY ENGLISH] BROTHER NEW CAR DREAM -> {e4}")
+    assert e1 == "We paint the house.", e1
+    assert e2 == "She locks the big door.", e2
+
+    # 2. Render 2.5D/3D-shaded bot explicitly on WE (45.npy) -> debug_skeleton_check.png
+    we_pose = load_canonical_pose(45, "isl")
+    bot_we = render_bot_frame(
+        vec_255=we_pose[15],
+        header_text="REFERENCE (ISL): WE (#45)",
+        header_bg=(32, 62, 92),
+        subtitle_prefix="ACTIVE CHALLENGE WORD (1/3)",
+        phrase_glosses=["WE"],
+        active_word_idx=0,
+        speed_text="Speed: 0.5x",
+        status_badge="Canonical 45.npy (WE) -- 2.5D Articulated Signing Bot",
+        status_badge_col=(105, 225, 255),
+    )
+    out_bot = Path("results/plots/debug_skeleton_check.png")
+    out_bot.parent.mkdir(parents=True, exist_ok=True)
+    cv2.imwrite(str(out_bot), bot_we)
+
+    # 3. Render Mode 1 (Training) & Mode 2 (Communication) 1280x560 layout checks
+    bg = np.full((480, 640, 3), (36, 42, 56), dtype=np.uint8)
     draw_framing_guide(bg)
 
-    # 1. Verify Mode 1 — TRAINING MODE (WE completed GREEN, > HOUSE < active, PAINT upcoming)
-    ch0 = challenges[0]  # WE HOUSE PAINT
-    ref_house = load_canonical_pose(by_gloss["HOUSE"][0], "isl")
+    ch0 = challenges[0]
     left_m1 = compose_left_pane(
         display_frame=bg.copy(),
         app_mode="training",
@@ -839,41 +1023,29 @@ def run_verify_render(
         left_ok=True,
         right_ok=True,
         auto_mode=False,
-        avg_fps=18.2,
-        banner_text="READY -- Press [SPACE] to record 'HOUSE' (or [A] Auto mode)",
+        show_debug_overlay=False,
+        avg_fps=20.1,
+        banner_text="READY -- Press [SPACE] to sign 'WE' (or [A] Auto)",
         banner_color=(145, 235, 190),
         rec_state="IDLE",
         progress_frac=None,
         gesture_hold_label="",
         gesture_hold_frac=0.0,
         gesture_hold_col=(80, 235, 145),
-        flash_active=True,
-        flash_text="VERIFIED: WE (94.8%) -- Now sign 'HOUSE'!",
+        flash_active=False,
+        flash_text="",
         flash_color=(35, 165, 80),
         flash_icon="check",
         challenge_idx=0,
         challenge_total=len(challenges),
         challenge_words=ch0["isl_gloss"],
-        challenge_step=1,
+        challenge_step=0,
         phrase_tokens=[],
-        last_top3=[(45, "WE", 0.948), (49, "YOU", 0.022), (34, "SHE", 0.011)],
+        english_sentence=e1,
+        last_top3=[],
     )
-    right_m1 = render_skeleton_frame(
-        vec_255=ref_house[15],
-        header_text="REFERENCE (ISL): Sign 'HOUSE'",
-        header_bg=(32, 62, 92),
-        subtitle_prefix="ACTIVE CHALLENGE WORD (2/3)",
-        phrase_glosses=["HOUSE"],
-        active_word_idx=0,
-        speed_text="Speed: 0.5x",
-        status_badge="Watch reference sign, then press [SPACE] to attempt!",
-        status_badge_col=(105, 225, 255),
-    )
-    out_m1 = Path("results/plots/debug_mode1_training.png")
-    out_m1.parent.mkdir(parents=True, exist_ok=True)
-    cv2.imwrite(str(out_m1), np.concatenate([left_m1, right_m1], axis=1))
+    cv2.imwrite("results/plots/debug_mode1_training.png", np.concatenate([left_m1, bot_we], axis=1))
 
-    # 2. Verify Mode 2 — COMMUNICATION MODE
     toks = [by_gloss["WE"], by_gloss["HOUSE"], by_gloss["PAINT"]]
     reord = reorder_phrase(toks, direction="isl_to_asl")
     stitched, _ = stitch_poses_with_boundaries([t[0] for t in reord], target_lang="asl", transition_frames=6)
@@ -884,8 +1056,9 @@ def run_verify_render(
         left_ok=True,
         right_ok=True,
         auto_mode=False,
-        avg_fps=18.4,
-        banner_text="READY -- Press [SPACE] to record a sign (or [A] Auto mode)",
+        show_debug_overlay=False,
+        avg_fps=20.4,
+        banner_text="READY -- Press [SPACE] to record a sign (or [A] Auto)",
         banner_color=(145, 235, 190),
         rec_state="IDLE",
         progress_frac=None,
@@ -893,7 +1066,7 @@ def run_verify_render(
         gesture_hold_frac=0.0,
         gesture_hold_col=(80, 235, 145),
         flash_active=True,
-        flash_text="RECOGNIZED: PAINT (93.3%)",
+        flash_text="RECOGNIZED: PAINT (93.8%)",
         flash_color=(35, 165, 80),
         flash_icon="check",
         challenge_idx=0,
@@ -901,31 +1074,28 @@ def run_verify_render(
         challenge_words=ch0["isl_gloss"],
         challenge_step=0,
         phrase_tokens=toks,
-        last_top3=[(30, "PAINT", 0.933), (25, "LOCK", 0.021), (37, "SIGN", 0.012)],
+        english_sentence=gloss_to_english(toks, source_lang="isl"),
+        last_top3=[(30, "PAINT", 0.938), (25, "LOCK", 0.019), (37, "SIGN", 0.011)],
     )
-    right_m2 = render_skeleton_frame(
+    right_m2 = render_bot_frame(
         vec_255=stitched[50],
-        header_text="TRANSLATION (ASL) -- Live Output",
+        header_text="TRANSLATION (ASL) -- Signing Bot",
         header_bg=(26, 68, 52),
         subtitle_prefix="TRANSLATION (ASL - SVO)",
         phrase_glosses=[t[1] for t in reord],
         active_word_idx=1,
-        latency_ms=8.42,
+        latency_ms=7.85,
         speed_text="Speed: 0.5x",
         status_badge="SOV -> SVO: WE HOUSE PAINT -> WE PAINT HOUSE",
         status_badge_col=(85, 245, 155),
     )
-    out_m2 = Path("results/plots/debug_mode2_communication.png")
-    cv2.imwrite(str(out_m2), np.concatenate([left_m2, right_m2], axis=1))
+    cv2.imwrite("results/plots/debug_mode2_communication.png", np.concatenate([left_m2, right_m2], axis=1))
 
-    # 3. Quick gesture detector & classifier sanity checks
+    # 4. Verify updated checkpoints load cleanly with hip-masking metadata
     isl_clf = SignClassifier(isl_ckpt, device)
     asl_clf = SignClassifier(asl_ckpt, device)
-    assert isl_clf.num_classes == 50 and asl_clf.num_classes == 50
-    cw = np.zeros(126, dtype=np.float32)
-    cw[0:3], cw[DIM_HAND : DIM_HAND + 3] = [0.02, 0.45, 0.0], [-0.03, 0.48, 0.0]
-    assert detect_crossed_wrists(cw, True, True) is True
-    print(f"[VERIFY] Rendered BOTH mode layouts cleanly -> {out_m1}, {out_m2}")
+    print(f"[VERIFY] Loaded ISL ({isl_ckpt.name}, hips_masked={isl_clf.hips_masked}) & ASL ({asl_ckpt.name}, vel={asl_clf.use_velocity})")
+    print(f"[VERIFY] Saved bot check -> {out_bot}")
 
 
 def run_live_webcam(
@@ -934,7 +1104,7 @@ def run_live_webcam(
     config_path: Path = Path("configs/concept_map.json"),
     camera_index: int = 0,
 ) -> None:
-    """Launch interactive Two-Mode 1280x540 ASL <-> ISL Live Translator."""
+    """Launch lightweight .npy-only Two-Mode 1280x560 ASL <-> ISL Live Translator."""
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     concepts = sorted(json.loads(config_path.read_text(encoding="utf-8")), key=lambda x: int(x["concept_id"]))
     id_to_pos: Dict[int, str] = {int(c["concept_id"]): c["pos_tag"].upper() for c in concepts}
@@ -948,25 +1118,24 @@ def run_live_webcam(
     challenges = load_challenge_phrases()
     test_clips = load_heldout_test_clips(config_path)
 
-    print(f"[MODEL] ISL: {isl_ckpt} (mode={isl_clf.mode}, dim={isl_clf.input_dim}, vel={isl_clf.use_velocity})")
+    print(f"[MODEL] ISL: {isl_ckpt} (mode={isl_clf.mode}, dim={isl_clf.input_dim}, hips_masked={isl_clf.hips_masked})")
     print(f"[MODEL] ASL: {asl_ckpt} (mode={asl_clf.mode}, dim={asl_clf.input_dim}, vel={asl_clf.use_velocity})")
-    print(f"[CHALLENGES] Loaded {len(challenges)} Training Mode phrase challenges.")
 
     cap, used_idx, backend_name = open_webcam(camera_index)
 
-    # Two distinct modes toggled with [M]: "training" (default) | "communication"
+    # Modes: "training" (default) | "communication" toggled with [M]
     app_mode = "training"
-    direction = "isl_to_asl"  # Default ISL->ASL (96.7%); TAB toggles ASL->ISL
-    auto_mode = False  # Strictly opt-in via [A]
+    direction = "isl_to_asl"  # Default ISL->ASL (96%+); TAB flips ASL->ISL
+    auto_mode = False
+    show_debug_overlay = False  # Clean raw webcam by default; [K] toggles debug skeleton overlay
 
-    rec_state = "IDLE"  # Manual: IDLE/COUNTDOWN/RECORDING | Auto: AUTO_IDLE/AUTO_RECORDING
+    rec_state = "IDLE"
     state_t0 = 0.0
     ep_126: List[np.ndarray] = []
     ep_255: List[np.ndarray] = []
     ep_lok: List[bool] = []
     ep_rok: List[bool] = []
 
-    # Anti-spam Auto-Mode trackers
     auto_pre_buf: deque = deque(maxlen=AUTO_START_FRAMES)
     hands_up_streak = 0
     hands_down_since: Optional[float] = None
@@ -974,23 +1143,23 @@ def run_live_webcam(
     auto_armed = True
     post_sign_cooldown_until: float = 0.0
 
-    # Training Mode challenge state
+    # Strictly locked Training Mode state (ONLY changes on explicit match or N/B/R/TAB)
     challenge_idx = 0
     challenge_step = 0
     challenge_ref_seq: Optional[np.ndarray] = None
+    challenge_ref_cid: int = -1
     challenge_ref_pos: float = 0.0
 
     # Communication Mode buffer (starts EMPTY)
     phrase_tokens: List[Tuple[int, str, str]] = []
     last_top3: List[Tuple[int, str, float]] = []
 
-    # Flash banner
     flash_text = ""
     flash_color: Tuple[int, int, int] = (35, 165, 80)
     flash_icon = "check"
     flash_until = 0.0
 
-    # Right-pane translation playback state
+    # Right-pane playback state
     playback_seq: Optional[np.ndarray] = None
     playback_spans: List[Tuple[int, int]] = []
     playback_glosses: List[str] = []
@@ -1003,7 +1172,6 @@ def run_live_webcam(
     right_badge = ""
     right_badge_col: Tuple[int, int, int] = (85, 245, 155)
 
-    # Hands-free gesture hold timers
     undo_hold_start: Optional[float] = None
     send_hold_start: Optional[float] = None
     gesture_cooldown_until: float = 0.0
@@ -1038,14 +1206,18 @@ def run_live_webcam(
         ep_rok.clear()
 
     def load_active_challenge_reference() -> None:
-        nonlocal challenge_ref_seq, challenge_ref_pos
+        nonlocal challenge_ref_seq, challenge_ref_cid, challenge_ref_pos
         words = current_challenge_words()
-        if challenge_step < len(words):
-            cid = by_gloss[words[challenge_step]][0]
+        if 0 <= challenge_step < len(words):
+            word = words[challenge_step]
+            cid = int(by_gloss[word][0])
+            challenge_ref_cid = cid
             challenge_ref_seq = load_canonical_pose(cid, src_lang())
             challenge_ref_pos = 0.0
+            print(f"[TRAINING REF] Loaded {src_lang().upper()} '{word}' -> data/canonical_poses/{src_lang()}/{cid}.npy")
         else:
             challenge_ref_seq = None
+            challenge_ref_cid = -1
 
     def play_translation(tokens: List[Tuple[int, str, str]], header_title: str, badge: str = "", badge_col: Tuple[int, int, int] = (85, 245, 155)) -> None:
         nonlocal playback_seq, playback_spans, playback_glosses, playback_header, playback_header_bg
@@ -1078,14 +1250,9 @@ def run_live_webcam(
         removed = phrase_tokens.pop()
         last_top3 = []
         prefix = "GESTURE UNDO" if via_gesture else "UNDO"
-        set_flash(f'{prefix}: Removed "{removed[1]}" -- Ready to re-sign', (45, 95, 195), icon="undo", duration=1.6)
-        print(f"[{prefix}] Removed '{removed[1]}'. Remaining: {[t[1] for t in phrase_tokens]}")
+        set_flash(f'{prefix}: Removed "{removed[1]}" -- Ready to re-sign', (45, 95, 195), icon="undo")
         if phrase_tokens:
-            play_translation(
-                phrase_tokens,
-                f"TRANSLATION ({tgt_lang().upper()}) -- Live Output",
-                badge=f"Updated after removing '{removed[1]}'",
-            )
+            play_translation(phrase_tokens, f"TRANSLATION ({tgt_lang().upper()}) -- Signing Bot", badge=f"Removed '{removed[1]}'")
         else:
             playback_seq = None
             playback_glosses = []
@@ -1097,7 +1264,6 @@ def run_live_webcam(
         arr_126, arr_255, active_cnt = preprocess_episode(ep_126, ep_255, ep_lok, ep_rok, target_frames=30)
         clear_episode()
 
-        # Pacing cooldown + require hands to drop/rest before Auto re-arms
         post_sign_cooldown_until = time.perf_counter() + POST_SIGN_COOLDOWN_SEC
         auto_armed = False
         hands_rested_since = None
@@ -1109,11 +1275,9 @@ def run_live_webcam(
         top3 = active_clf().predict_topk(arr_126, arr_255, k=3)
         cid, gloss, conf = top3[0]
 
-        # Auto-Mode anti-spam gate: discard low-confidence (< 0.55) / noisy timeout clips
         if is_auto and conf < AUTO_MIN_CONF:
             reason = "timeout " if timed_out else ""
             set_flash(f"Auto ignored ({reason}{gloss} {conf*100:.0f}% < 55%) -- rest hands", (55, 70, 120), icon="cross", duration=1.4)
-            print(f"[AUTO IGNORED] Low confidence {reason}clip: {gloss} ({conf*100:.1f}% < {AUTO_MIN_CONF*100:.0f}%)")
             return
 
         last_top3 = top3
@@ -1122,7 +1286,7 @@ def run_live_webcam(
         if app_mode == "training":
             words = current_challenge_words()
             if challenge_step >= len(words):
-                challenge_step = 0
+                return  # Locked completed until user presses N, B, or R
             target_word = words[challenge_step]
             top2_glosses = [g for _, g, _ in top3[:2]]
             if target_word in top2_glosses:
@@ -1134,7 +1298,7 @@ def run_live_webcam(
                     full_tokens = [by_gloss[w] for w in words]
                     play_translation(
                         full_tokens,
-                        f"PHRASE COMPLETE -- {tgt_lang().upper()} TRANSLATION",
+                        f"PHRASE COMPLETE -- {tgt_lang().upper()} BOT",
                         badge=f"PHRASE COMPLETE -- TRANSLATED! ({' '.join(words)})",
                         badge_col=(85, 250, 155),
                     )
@@ -1143,7 +1307,7 @@ def run_live_webcam(
                     set_flash(f"VERIFIED: {target_word} ({matched_conf*100:.0f}%) -- Next: {nxt}", (35, 165, 80), icon="check")
                     load_active_challenge_reference()
             else:
-                set_flash(f"MISMATCH: Got {gloss} ({conf*100:.0f}%) -- Sign '{target_word}'", (40, 65, 205), icon="cross", duration=1.8)
+                set_flash(f"TRY AGAIN: Got {gloss} ({conf*100:.0f}%) -- Target: '{target_word}'", (40, 65, 205), icon="cross", duration=1.8)
                 print(f"[TRAINING MISMATCH] Target='{target_word}' | {top3_str}")
         else:
             phrase_tokens.append((cid, gloss, id_to_pos[cid]))
@@ -1151,7 +1315,7 @@ def run_live_webcam(
             print(f"[{mode_label} -> {direction.upper()}] {top3_str} ==> Appended '{gloss}'")
             play_translation(
                 phrase_tokens,
-                f"TRANSLATION ({tgt_lang().upper()}) -- Live Output",
+                f"TRANSLATION ({tgt_lang().upper()}) -- Signing Bot",
                 badge=f"Captured #{len(phrase_tokens)}: {gloss} ({conf*100:.1f}%)",
             )
 
@@ -1169,34 +1333,34 @@ def run_live_webcam(
         badge = f"TEST CLIP GT: {item['gloss']} | Pred: {pred_gloss} ({pred_conf*100:.1f}%) {'[MATCH]' if is_match else '[MISS]'}"
         set_flash(badge, (35, 165, 80) if is_match else (40, 65, 205), icon="check" if is_match else "cross", duration=2.0)
         print(f"[VERIFY {sl.upper()}] {item['rel_path']} -> {badge}")
-        play_translation(
-            [(pred_cid, pred_gloss, id_to_pos[pred_cid])],
-            f"TEST CLIP -> {tgt_lang().upper()} TARGET",
-            badge=badge,
-            badge_col=(85, 250, 155) if is_match else (95, 125, 255),
-        )
+        if app_mode == "communication":
+            play_translation(
+                [(pred_cid, pred_gloss, id_to_pos[pred_cid])],
+                f"TEST CLIP -> {tgt_lang().upper()} BOT",
+                badge=badge,
+                badge_col=(85, 250, 155) if is_match else (95, 125, 255),
+            )
 
     load_active_challenge_reference()
 
-    print("\n=== TWO-MODE TRANSLATOR CONTROLS ===")
+    print("\n=== LIGHTWEIGHT .NPY TWO-MODE TRANSLATOR CONTROLS ===")
     print("  [M]         Toggle Mode 1: TRAINING MODE  <->  Mode 2: COMMUNICATION MODE")
     print("  [SPACE]     Record sign (0.6s countdown -> 2.2s capture -> classify ONCE)")
     print("  [N / B]     (Training Mode) Next / Previous Target Phrase Challenge")
-    print("  [R]         Training: Reset current phrase | Comm: Re-record last word")
+    print("  [R]         Training: Reset phrase | Comm: Re-record last word")
     print("  [1 / 2 / 3] (Comm Mode) Swap last word to Top-1 / Top-2 / Top-3")
-    print("  [BACKSPACE] (Comm Mode) Undo last word (or hold CROSSED WRISTS for 0.7s)")
-    print("  [ENTER]     (Comm Mode) Translate full phrase (or hold THUMBS-UP for 0.7s)")
-    print("  [A]         Toggle opt-in Auto Mode (Hands-Up -> Hands-Down, conf >= 55%)")
-    print("  [TAB]       Switch ISL -> ASL (96.7% model) / ASL -> ISL (54.9% model)")
-    print("  [V]         Verify on a random real held-out TEST clip | [D] Manual Demo Phrase")
-    print("  [P]         Pause / Resume playback | [- / +] Speed (default 0.5x) | [C] Clear | [Q] Quit\n")
+    print("  [BACKSPACE] (Comm Mode) Undo last word (or hold Crossed-Wrists 0.7s)")
+    print("  [ENTER]     (Comm Mode) Translate full sentence (or hold Thumbs-Up 0.7s)")
+    print("  [K]         Toggle debug MediaPipe skeleton overlay on webcam (default OFF)")
+    print("  [A]         Toggle opt-in Auto Mode | [TAB] Flip ISL <-> ASL | [V] Test clip")
+    print("  [P]         Pause/Resume bot | [- / +] Speed (default 0.5x) | [C] Clear | [Q] Quit\n")
 
     with mp.solutions.holistic.Holistic(
         static_image_mode=False,
         model_complexity=1,
         refine_face_landmarks=False,
-        min_detection_confidence=0.5,
-        min_tracking_confidence=0.5,
+        min_detection_confidence=0.35,
+        min_tracking_confidence=0.35,
     ) as holistic:
         while True:
             now = time.perf_counter()
@@ -1207,11 +1371,13 @@ def run_live_webcam(
             if not ok or raw_frame is None:
                 continue
 
+            # Better hand capture: 480x360 un-flipped input to MediaPipe Holistic (min_conf=0.35)
             raw_640 = cv2.resize(raw_frame, (640, 480), interpolation=cv2.INTER_LINEAR)
-            small_320 = cv2.resize(raw_640, (320, 240), interpolation=cv2.INTER_AREA)
-            v126, v255, left_ok, right_ok, results = extract_frame_with_results(small_320, holistic)
+            proc_480 = cv2.resize(raw_640, (480, 360), interpolation=cv2.INTER_AREA)
+            v126, v255, left_ok, right_ok, results = extract_frame_with_results(proc_480, holistic)
+            v255 = mask_hip_landmarks(v255, "full")
 
-            # 1. Episode Recorder State Machine (Manual SPACE default; opt-in anti-spam Auto)
+            # 1. Episode Recorder State Machine
             banner_text = ""
             banner_color = (145, 235, 190)
             progress_frac: Optional[float] = None
@@ -1251,7 +1417,6 @@ def run_live_webcam(
             else:
                 in_zone = is_hand_in_signing_zone(v126, left_ok, right_ok)
                 if rec_state == "AUTO_IDLE":
-                    # Enforce hands-rested >= 0.8s AND 1.5s pacing cooldown before re-arming
                     if not in_zone:
                         if hands_rested_since is None:
                             hands_rested_since = now
@@ -1262,7 +1427,7 @@ def run_live_webcam(
 
                     gest_active = (undo_hold_start is not None) or (send_hold_start is not None)
                     if now < post_sign_cooldown_until:
-                        banner_text = f"AUTO COOLDOWN ({post_sign_cooldown_until - now:.1f}s) -- drop hands to rest"
+                        banner_text = f"AUTO COOLDOWN ({post_sign_cooldown_until - now:.1f}s) -- drop hands"
                         banner_color = (160, 185, 215)
                         hands_up_streak = 0
                         auto_pre_buf.clear()
@@ -1321,7 +1486,7 @@ def run_live_webcam(
                             hands_rested_since = None
                             post_sign_cooldown_until = now + 1.0
 
-            # 2. Hands-Free Gesture Controls (Communication Mode only, when NOT recording & buffer non-empty)
+            # 2. Hands-Free Gesture Controls (Communication Mode only, when NOT recording)
             gesture_hold_label = ""
             gesture_hold_frac = 0.0
             gesture_hold_col = (80, 235, 145)
@@ -1348,11 +1513,11 @@ def run_live_webcam(
                     if held >= GESTURE_HOLD_SEC:
                         send_hold_start = None
                         gesture_cooldown_until = now + GESTURE_COOLDOWN_SEC
-                        set_flash("GESTURE SEND: Translating full phrase!", (35, 165, 80), icon="check")
+                        set_flash("GESTURE SEND: Translating full sentence!", (35, 165, 80), icon="check")
                         play_translation(
                             phrase_tokens,
-                            f"TRANSLATION ({tgt_lang().upper()}) -- Full Phrase",
-                            badge=f"Reordered: {' '.join(t[1] for t in phrase_tokens)}",
+                            f"TRANSLATION ({tgt_lang().upper()}) -- Full Sentence",
+                            badge=f"Translated: {gloss_to_english(phrase_tokens, source_lang=src_lang())}",
                         )
                 else:
                     undo_hold_start = None
@@ -1361,13 +1526,21 @@ def run_live_webcam(
                 undo_hold_start = None
                 send_hold_start = None
 
-            # 3. Compose Left Pane
-            draw_live_mediapipe_overlay(raw_640, results)
+            # 3. Clean Webcam View (optional [K] debug skeleton overlay; clean raw webcam by default)
+            if show_debug_overlay:
+                draw_debug_mediapipe_overlay(raw_640, results)
             display_frame = cv2.flip(raw_640, 1)
-            draw_framing_guide(display_frame)
+            if app_mode == "training" or show_debug_overlay:
+                draw_framing_guide(display_frame)
 
             fps_window.append(time.perf_counter() - now)
             avg_fps = 1.0 / max(float(np.mean(fps_window)), 1e-6)
+
+            ch_words = current_challenge_words()
+            if app_mode == "training":
+                eng_text = gloss_to_english([by_gloss[w] for w in ch_words], source_lang=src_lang())
+            else:
+                eng_text = gloss_to_english(phrase_tokens, source_lang=src_lang())
 
             left = compose_left_pane(
                 display_frame=display_frame,
@@ -1376,6 +1549,7 @@ def run_live_webcam(
                 left_ok=left_ok,
                 right_ok=right_ok,
                 auto_mode=auto_mode,
+                show_debug_overlay=show_debug_overlay,
                 avg_fps=avg_fps,
                 banner_text=banner_text,
                 banner_color=banner_color,
@@ -1390,39 +1564,39 @@ def run_live_webcam(
                 flash_icon=flash_icon,
                 challenge_idx=challenge_idx,
                 challenge_total=len(challenges),
-                challenge_words=current_challenge_words(),
+                challenge_words=ch_words,
                 challenge_step=challenge_step,
                 phrase_tokens=phrase_tokens,
+                english_sentence=eng_text,
                 last_top3=last_top3,
             )
 
-            # 4. Compose Right Pane
+            # 4. Compose Right Pane (2.5D/3D-Shaded Articulated Bot)
             cur_speed = SPEED_LEVELS[speed_idx]
             cur_vec = None
             active_w = -1
             is_trans = False
-            r_header = f"TRANSLATION ({tgt_lang().upper()}) -- Live Output"
+            r_header = f"TRANSLATION ({tgt_lang().upper()}) -- Signing Bot"
             r_header_bg = (28, 34, 48)
             r_sub_prefix = f"TRANSLATION ({tgt_lang().upper()})"
             r_glosses = playback_glosses
             r_badge = right_badge
             r_badge_col = right_badge_col
 
-            if app_mode == "training" and challenge_step < len(current_challenge_words()):
-                # Mode 1 Active Challenge -> Loop Source-Language Reference Skeleton on Right Pane!
+            if app_mode == "training" and challenge_step < len(ch_words):
                 if challenge_ref_seq is None:
                     load_active_challenge_reference()
                 if challenge_ref_seq is not None:
                     if not paused:
                         challenge_ref_pos = (challenge_ref_pos + dt * 30.0 * cur_speed) % len(challenge_ref_seq)
                     cur_vec = challenge_ref_seq[int(challenge_ref_pos) % len(challenge_ref_seq)]
-                    act_word = current_challenge_words()[challenge_step]
-                    r_header = f"REFERENCE ({src_lang().upper()}): Sign '{act_word}'"
+                    act_word = ch_words[challenge_step]
+                    r_header = f"REFERENCE ({src_lang().upper()}): {act_word} (#{challenge_ref_cid})"
                     r_header_bg = (32, 62, 92)
-                    r_sub_prefix = f"ACTIVE CHALLENGE WORD ({challenge_step+1}/{len(current_challenge_words())})"
+                    r_sub_prefix = f"ACTIVE CHALLENGE WORD ({challenge_step+1}/{len(ch_words)})"
                     r_glosses = [act_word]
                     active_w = 0
-                    r_badge = f"Watch reference sign, then press [SPACE] to sign '{act_word}'!"
+                    r_badge = f"Watch bot sign '{act_word}', then press [SPACE] to attempt!"
                     r_badge_col = (105, 225, 255)
             elif playback_seq is not None and len(playback_seq) > 0:
                 if not paused:
@@ -1434,17 +1608,17 @@ def run_live_webcam(
                 r_header = playback_header or r_header
                 r_header_bg = playback_header_bg
 
-            right = render_skeleton_frame(
+            right = render_bot_frame(
                 vec_255=cur_vec,
-                width=640,
-                height=540,
+                width=PANE_W,
+                height=PANE_H,
                 header_text=r_header,
                 header_bg=r_header_bg,
                 subtitle_prefix=r_sub_prefix,
                 phrase_glosses=r_glosses,
                 active_word_idx=active_w,
                 is_transition=is_trans,
-                latency_ms=last_e2e_ms if (app_mode == "communication" or challenge_step >= len(current_challenge_words())) else None,
+                latency_ms=last_e2e_ms if (app_mode == "communication" or challenge_step >= len(ch_words)) else None,
                 speed_text=f"Speed: {cur_speed}x",
                 paused=paused,
                 status_badge=r_badge,
@@ -1452,29 +1626,28 @@ def run_live_webcam(
             )
 
             combined = np.concatenate([left, right], axis=1)
-            cv2.imshow(f"Bilateral ASL <-> ISL Translator (cam {used_idx}/{backend_name})", combined)
+            cv2.imshow(f"Bilateral ASL <-> ISL Signing Bot Translator (cam {used_idx}/{backend_name})", combined)
 
             key = cv2.waitKey(1) & 0xFF
             if key in (ord("q"), ord("Q"), 27):
                 break
-            elif key in (ord("m"), ord("M")):  # Toggle Mode 1 (Training) <-> Mode 2 (Communication)
+            elif key in (ord("m"), ord("M")):
                 app_mode = "communication" if app_mode == "training" else "training"
                 last_top3 = []
                 rec_state = "AUTO_IDLE" if auto_mode else "IDLE"
                 clear_episode()
+                playback_seq = None
+                playback_glosses = []
+                right_badge = ""
                 if app_mode == "training":
                     challenge_step = 0
-                    playback_seq = None
-                    playback_glosses = []
-                    right_badge = ""
                     load_active_challenge_reference()
                     set_flash("MODE 1: TRAINING / VERIFICATION MODE", (35, 115, 175), icon="check", duration=1.4)
                 else:
-                    playback_seq = None
-                    playback_glosses = []
-                    right_badge = ""
-                    set_flash("MODE 2: COMMUNICATION MODE", (35, 145, 85), icon="check", duration=1.4)
-                print(f"[APP MODE] Switched to {app_mode.upper()}")
+                    set_flash("MODE 2: COMMUNICATION MODE (Clean Webcam)", (35, 145, 85), icon="check", duration=1.4)
+            elif key in (ord("k"), ord("K")):
+                show_debug_overlay = not show_debug_overlay
+                print(f"[OVERLAY] Debug skeleton overlay: {'ON' if show_debug_overlay else 'OFF'}")
             elif key == 32:  # SPACE -> Guided Push-to-Sign
                 if auto_mode:
                     auto_mode = False
@@ -1482,7 +1655,7 @@ def run_live_webcam(
                     rec_state = "COUNTDOWN"
                     state_t0 = time.perf_counter()
                     clear_episode()
-            elif key in (ord("n"), ord("N")):  # Next challenge phrase (Training Mode)
+            elif key in (ord("n"), ord("N")):
                 if app_mode == "training":
                     challenge_idx = (challenge_idx + 1) % len(challenges)
                     challenge_step = 0
@@ -1491,8 +1664,7 @@ def run_live_webcam(
                     playback_glosses = []
                     right_badge = ""
                     load_active_challenge_reference()
-                    print(f"[CHALLENGE NEXT] #{challenge_idx+1}: {current_challenge_words()}")
-            elif key in (ord("b"), ord("B")):  # Previous challenge phrase (Training Mode)
+            elif key in (ord("b"), ord("B")):
                 if app_mode == "training":
                     challenge_idx = (challenge_idx - 1) % len(challenges)
                     challenge_step = 0
@@ -1501,8 +1673,7 @@ def run_live_webcam(
                     playback_glosses = []
                     right_badge = ""
                     load_active_challenge_reference()
-                    print(f"[CHALLENGE PREV] #{challenge_idx+1}: {current_challenge_words()}")
-            elif key in (ord("r"), ord("R")):  # Reset challenge OR Re-record last word
+            elif key in (ord("r"), ord("R")):
                 if app_mode == "training":
                     challenge_step = 0
                     last_top3 = []
@@ -1513,13 +1684,12 @@ def run_live_webcam(
                     set_flash("Challenge reset -- ready for word 1!", (45, 110, 175), icon="undo")
                 else:
                     if phrase_tokens:
-                        removed = phrase_tokens.pop()
-                        print(f"[RE-RECORD] Popped '{removed[1]}' and starting fresh 2.2s capture...")
+                        phrase_tokens.pop()
                     auto_mode = False
                     rec_state = "COUNTDOWN"
                     state_t0 = time.perf_counter()
                     clear_episode()
-            elif key in (ord("a"), ord("A")):  # Opt-in Auto Mode
+            elif key in (ord("a"), ord("A")):
                 auto_mode = not auto_mode
                 rec_state = "AUTO_IDLE" if auto_mode else "IDLE"
                 hands_up_streak = 0
@@ -1528,7 +1698,6 @@ def run_live_webcam(
                 auto_armed = False
                 auto_pre_buf.clear()
                 clear_episode()
-                print(f"[CAPTURE MODE] {'AUTO (opt-in, conf>=55%, 0.8s rest)' if auto_mode else 'MANUAL [SPACE]'}")
             elif key in (ord("1"), ord("2"), ord("3")):
                 if app_mode == "communication" and phrase_tokens:
                     pick = key - ord("1")
@@ -1536,7 +1705,7 @@ def run_live_webcam(
                         cid, gloss, conf = last_top3[pick]
                         phrase_tokens[-1] = (cid, gloss, id_to_pos[cid])
                         set_flash(f"SWAPPED TO #{pick+1}: {gloss} ({conf*100:.1f}%)", (42, 130, 175), icon="check")
-                        play_translation(phrase_tokens, f"TRANSLATION ({tgt_lang().upper()}) -- Live Output", badge=f"Swapped to '{gloss}'")
+                        play_translation(phrase_tokens, f"TRANSLATION ({tgt_lang().upper()}) -- Signing Bot", badge=f"Swapped to '{gloss}'")
             elif key == 8:  # BACKSPACE
                 perform_undo(via_gesture=False)
             elif key in (13, 10):  # ENTER
@@ -1544,20 +1713,24 @@ def run_live_webcam(
                     if phrase_tokens:
                         play_translation(
                             phrase_tokens,
-                            f"TRANSLATION ({tgt_lang().upper()}) -- Full Phrase",
-                            badge=f"Reordered: {' '.join(t[1] for t in phrase_tokens)}",
+                            f"TRANSLATION ({tgt_lang().upper()}) -- Full Sentence",
+                            badge=f"English: {gloss_to_english(phrase_tokens, source_lang=src_lang())}",
                         )
                     else:
                         set_flash("Buffer empty -- press [SPACE] to sign!", (50, 85, 145), icon="cross")
             elif key in (ord("v"), ord("V")):
                 trigger_verify_test_clip()
-            elif key in (ord("d"), ord("D")):  # Manual Demo Phrase
+            elif key in (ord("d"), ord("D")):
                 app_mode = "communication"
                 demo_glosses = ["WE", "PAINT", "RED", "HOUSE"] if direction == "asl_to_isl" else ["WE", "RED", "HOUSE", "PAINT"]
                 phrase_tokens = [by_gloss[g] for g in demo_glosses]
                 last_top3 = []
                 set_flash(f"MANUAL DEMO: {' '.join(demo_glosses)}", (45, 115, 175), icon="check")
-                play_translation(phrase_tokens, f"TRANSLATION ({tgt_lang().upper()}) -- Demo Phrase", badge=f"Demo: {' '.join(demo_glosses)}")
+                play_translation(
+                    phrase_tokens,
+                    f"TRANSLATION ({tgt_lang().upper()}) -- Demo Sentence",
+                    badge=f"English: {gloss_to_english(phrase_tokens, source_lang=src_lang())}",
+                )
             elif key == 9:  # TAB -> Flip ISL <-> ASL
                 direction = "isl_to_asl" if direction == "asl_to_isl" else "asl_to_isl"
                 phrase_tokens.clear()
@@ -1570,7 +1743,6 @@ def run_live_webcam(
                 clear_episode()
                 if app_mode == "training":
                     load_active_challenge_reference()
-                print(f"[LANG] Switched to {direction.upper()} (model: {active_clf().ckpt_path.name})")
             elif key in (ord("p"), ord("P")):
                 paused = not paused
             elif key in (ord("-"), ord("_"), ord("[")):
@@ -1597,7 +1769,7 @@ def run_live_webcam(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Two-Mode Live Bidirectional ASL <-> ISL Translator.")
+    parser = argparse.ArgumentParser(description="Lightweight .npy-Only Two-Mode ASL <-> ISL Translator.")
     parser.add_argument("--isl-ckpt", type=Path, default=None)
     parser.add_argument("--asl-ckpt", type=Path, default=None)
     parser.add_argument("--config", type=Path, default=Path("configs/concept_map.json"))

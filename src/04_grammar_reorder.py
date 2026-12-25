@@ -165,6 +165,138 @@ def reorder_phrase(
     return lead_intj + wh_tokens + reordered_core + trail_intj
 
 
+_GLOSS_TEXT = {
+    "T_SHIRT": "t-shirt",
+    "CELL_PHONE": "cell phone",
+    "THANK_YOU": "thank you",
+    "GOOD_MORNING": "good morning",
+}
+_PLURAL_SUBJECTS = {"WE", "YOU", "I", "THEY", "SHOES"}
+_NO_ARTICLE_NOUNS = {"TIME", "MONEY", "MONDAY", "SUMMER", "FALL", "YEAR"}
+_TEMPORAL_TOPICS = {"MONDAY", "SUMMER", "FALL"}
+_VERB_3SG = {
+    "PAINT": "paints",
+    "LOCK": "locks",
+    "SIGN": "signs",
+    "DREAM": "dreams",
+    "GO": "goes",
+    "WANT": "wants",
+    "HELP": "helps",
+    "EAT": "eats",
+    "DRINK": "drinks",
+    "SEE": "sees",
+    "COME": "comes",
+    "LIKE": "likes",
+    "WORK": "works",
+    "SLEEP": "sleeps",
+}
+
+
+def _fmt_gloss(g: str) -> str:
+    g_up = g.upper()
+    if g_up in _GLOSS_TEXT:
+        return _GLOSS_TEXT[g_up]
+    if g_up == "MONDAY":
+        return "Monday"
+    return g_up.lower().replace("_", " ")
+
+
+def gloss_to_english(tokens: Sequence[TokenLike], source_lang: str = "auto") -> str:
+    """Deterministically frame recognized ASL or ISL glosses into natural English (0 ms, 0 MB VRAM).
+
+    Examples:
+        `WE HOUSE PAINT` -> `"We paint the house."`
+        `SHE BIG DOOR LOCK` -> `"She locks the big door."`
+        `BROTHER NEW CAR DREAM` -> `"Brother dreams of the new car."`
+    """
+    seq = list(tokens)
+    if not seq:
+        return ""
+
+    # Normalize ISL SOV -> English SVO order automatically if needed
+    has_verb = any(_get_pos(t) == "VERB" for t in seq)
+    if has_verb:
+        if source_lang == "isl":
+            seq = reorder_phrase(seq, direction="isl_to_asl")
+        elif source_lang == "auto":
+            # Detect clause-final VERB preceded by >= 2 NPs (SOV)
+            v_idx = max(i for i, t in enumerate(seq) if _get_pos(t) == "VERB")
+            pre_nps = [ch for ch in _chunk_noun_phrases(seq[:v_idx]) if _is_np_chunk(ch)]
+            if len(pre_nps) >= 2 and v_idx >= len(seq) - 2:
+                seq = reorder_phrase(seq, direction="isl_to_asl")
+
+    # Handle leading/trailing INTJ cleanly
+    lead_intj: List[str] = []
+    while seq and _get_pos(seq[0]) == "INTJ":
+        lead_intj.append(_fmt_gloss(_get_gloss(seq.pop(0))))
+    trail_intj: List[str] = []
+    while seq and _get_pos(seq[-1]) == "INTJ":
+        trail_intj.insert(0, _fmt_gloss(_get_gloss(seq.pop())))
+
+    if not seq:
+        sent = " ".join(lead_intj + trail_intj)
+        return (sent[0].upper() + sent[1:] + ".") if sent else ""
+
+    # Optional leading temporal topic (MONDAY / SUMMER / FALL)
+    topic_prefix = ""
+    if len(seq) >= 3 and _get_gloss(seq[0]) in _TEMPORAL_TOPICS and _get_pos(seq[1]) in {"PRON", "NOUN", "ADJ"}:
+        t_word = _get_gloss(seq.pop(0))
+        topic_prefix = f"On {_fmt_gloss(t_word)}," if t_word == "MONDAY" else f"In {_fmt_gloss(t_word)},"
+
+    verb_indices = [i for i, t in enumerate(seq) if _get_pos(t) == "VERB"]
+    words_out: List[str] = []
+
+    if verb_indices:
+        v_idx = verb_indices[0]
+        subj_toks = seq[:v_idx]
+        verb_tok = seq[v_idx]
+        obj_toks = seq[v_idx + 1 :]
+
+        # Determine 3rd-person singular subject for English verb conjugation
+        subj_head = _get_gloss(subj_toks[-1]) if subj_toks else ""
+        is_3sg = bool(subj_toks) and (subj_head not in _PLURAL_SUBJECTS)
+
+        # Render subject tokens
+        if subj_toks:
+            words_out.extend(_fmt_gloss(_get_gloss(t)) for t in subj_toks)
+
+        # Render verb (with 3sg agreement & "dream of" when transitive)
+        v_gloss = _get_gloss(verb_tok)
+        v_word = _VERB_3SG.get(v_gloss, v_gloss.lower() + "s") if is_3sg else _fmt_gloss(v_gloss)
+        words_out.append(v_word)
+        if v_gloss == "DREAM" and any(_get_pos(t) in {"NOUN", "PRON"} for t in obj_toks):
+            words_out.append("of")
+
+        # Render object phrase with natural "the" before concrete nouns
+        if obj_toks:
+            obj_has_noun = any(_get_pos(t) == "NOUN" for t in obj_toks)
+            obj_head = _get_gloss(obj_toks[-1])
+            if obj_has_noun and obj_head not in _NO_ARTICLE_NOUNS and _get_pos(obj_toks[0]) in {"ADJ", "NOUN"}:
+                words_out.append("the")
+            words_out.extend(_fmt_gloss(_get_gloss(t)) for t in obj_toks)
+    else:
+        words_out.extend(_fmt_gloss(_get_gloss(t)) for t in seq)
+
+    parts: List[str] = []
+    if lead_intj:
+        parts.append(" ".join(lead_intj) + ",")
+    if topic_prefix:
+        parts.append(topic_prefix)
+    if words_out:
+        parts.append(" ".join(words_out))
+    if trail_intj:
+        parts.append(", " + " ".join(trail_intj))
+
+    sentence = " ".join(parts).replace(" ,", ",").strip()
+    if not sentence:
+        return ""
+    sentence = sentence[0].upper() + sentence[1:]
+    punct = "?" if any(_get_pos(t) == "WH" for t in tokens) else "."
+    if not sentence.endswith((".", "?", "!")):
+        sentence += punct
+    return sentence
+
+
 def load_concept_lookup(config_path: Path) -> Dict[str, TokenTuple]:
     concepts = json.loads(config_path.read_text(encoding="utf-8"))
     return {

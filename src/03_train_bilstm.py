@@ -23,10 +23,21 @@ import numpy as np
 import torch
 import torch.nn as nn
 from sklearn.metrics import confusion_matrix, f1_score
-from torch.utils.data import DataLoader, Dataset
+from torch.utils.data import DataLoader, Dataset, WeightedRandomSampler
 
 SEQ_LEN = 30
 MODE_TO_DIM = {"hands": 126, "full": 255}
+# In 255D full layout, Upper Body [0:45] has 15 landmarks: indices 13 & 14 are Pose #23 & #24 (hips) -> floats [39:45]
+HIP_SLICE_255 = slice(39, 45)
+
+
+def mask_hip_landmarks(seq: np.ndarray, mode: str) -> np.ndarray:
+    """Zero out off-screen hip landmarks (Pose #23, #24) in 255D full tensors for seated-webcam robustness."""
+    if mode != "full":
+        return seq
+    out = seq.copy()
+    out[..., HIP_SLICE_255] = 0.0
+    return out
 
 
 def seed_everything(seed: int) -> None:
@@ -49,24 +60,40 @@ def load_concept_map(config_path: Path) -> List[dict]:
 
 
 def augment_pose_sequence(seq: np.ndarray, rng: np.random.Generator) -> np.ndarray:
-    """Train-only pose augmentation: Gaussian jitter, scale jitter, temporal shift.
+    """Train-only webcam-robust pose augmentation: translation, scale, Gaussian jitter, frame dropout, temporal shift.
 
     Strictly NO horizontal flipping (preserves handedness channel semantics).
     """
-    x = seq.copy()
+    x = seq.copy().astype(np.float32, copy=False)
+    t_len, dim = x.shape
+    pts = x.reshape(t_len, dim // 3, 3)
+    valid_pts = np.any(pts != 0.0, axis=-1, keepdims=True)  # (T, J, 1)
 
-    # 1. Additive Gaussian coordinate jitter (sigma = 0.015, p = 0.5) on detected landmarks
+    # 1. Random x/y translation shift U[-0.08, +0.08] (p = 0.5) on detected landmarks
     if rng.random() < 0.5:
-        nonzero_mask = x != 0.0
-        noise = rng.normal(loc=0.0, scale=0.015, size=x.shape).astype(np.float32)
-        x = np.where(nonzero_mask, x + noise, 0.0)
+        dx = np.float32(rng.uniform(-0.08, 0.08))
+        dy = np.float32(rng.uniform(-0.08, 0.08))
+        shift_xy = np.array([dx, dy, 0.0], dtype=np.float32)
+        pts = np.where(valid_pts, pts + shift_xy, 0.0)
 
-    # 2. Random spatial scale jitter (U[0.92, 1.08], p = 0.5)
+    # 2. Random spatial scale jitter U[0.85, 1.15] (p = 0.5)
     if rng.random() < 0.5:
-        scale = np.float32(rng.uniform(0.92, 1.08))
-        x = x * scale
+        scale = np.float32(rng.uniform(0.85, 1.15))
+        pts = pts * scale
 
-    # 3. Random temporal shift (+/- 2 frames, p = 0.5) with edge padding
+    # 3. Additive Gaussian coordinate jitter (sigma = 0.02, p = 0.5) on detected landmarks
+    if rng.random() < 0.5:
+        noise = rng.normal(loc=0.0, scale=0.02, size=pts.shape).astype(np.float32)
+        pts = np.where(valid_pts, pts + noise, 0.0)
+
+    x = pts.reshape(t_len, dim)
+
+    # 4. Random frame dropout (p = 0.10 per frame) to simulate webcam hand/pose tracking glitches
+    drop_mask = rng.random(t_len) < 0.10
+    if drop_mask.any() and drop_mask.sum() < (t_len // 2):
+        x[drop_mask] = 0.0
+
+    # 5. Random temporal shift (+/- 2 frames, p = 0.5) with edge padding
     if rng.random() < 0.5:
         shift = int(rng.choice([-2, -1, 1, 2]))
         if shift > 0:
@@ -86,18 +113,20 @@ def append_temporal_velocity(seq: np.ndarray) -> np.ndarray:
 
 
 class PoseSequenceDataset(Dataset):
-    """Loads (30, D) float32 pose tensors with optional train-only augmentation & velocity."""
+    """Loads (30, D) float32 pose tensors with hip masking, optional augmentation & velocity."""
 
     def __init__(
         self,
         samples: np.ndarray,
         labels: np.ndarray,
+        mode: str = "full",
         augment: bool = False,
         use_velocity: bool = False,
         seed: int = 42,
     ) -> None:
-        self.samples = samples.astype(np.float32, copy=False)
+        self.samples = mask_hip_landmarks(samples.astype(np.float32, copy=False), mode)
         self.labels = labels.astype(np.int64, copy=False)
+        self.mode = mode
         self.augment = augment
         self.use_velocity = use_velocity
         self.rng = np.random.default_rng(seed)
@@ -109,6 +138,7 @@ class PoseSequenceDataset(Dataset):
         x = self.samples[idx]
         if self.augment:
             x = augment_pose_sequence(x, self.rng)
+            x = mask_hip_landmarks(x, self.mode)
         if self.use_velocity:
             x = append_temporal_velocity(x)
         return torch.from_numpy(x), torch.tensor(self.labels[idx], dtype=torch.long)
@@ -414,16 +444,26 @@ def main() -> None:
         x_train, y_train, x_test, y_test = load_real_data(args.lang, args.mode, concept_map)
 
     train_ds = PoseSequenceDataset(
-        x_train, y_train, augment=True, use_velocity=args.use_velocity, seed=args.seed
+        x_train, y_train, mode=args.mode, augment=True, use_velocity=args.use_velocity, seed=args.seed
     )
     test_ds = PoseSequenceDataset(
-        x_test, y_test, augment=False, use_velocity=args.use_velocity, seed=args.seed + 1
+        x_test, y_test, mode=args.mode, augment=False, use_velocity=args.use_velocity, seed=args.seed + 1
+    )
+
+    # Inverse-class-frequency WeightedRandomSampler to balance class exposure
+    class_counts = np.bincount(y_train, minlength=num_classes)
+    sample_weights = np.array([1.0 / max(1, class_counts[cid]) for cid in y_train], dtype=np.float64)
+    sampler = WeightedRandomSampler(
+        weights=torch.from_numpy(sample_weights),
+        num_samples=len(y_train),
+        replacement=True,
     )
 
     train_loader = DataLoader(
         train_ds,
         batch_size=args.batch_size,
-        shuffle=True,
+        sampler=sampler,
+        shuffle=False,
         drop_last=False,
         pin_memory=(device.type == "cuda"),
     )
@@ -512,6 +552,7 @@ def main() -> None:
                     "mode": args.mode,
                     "input_dim": input_dim,
                     "use_velocity": args.use_velocity,
+                    "hips_masked": (args.mode == "full"),
                     "init_from": str(args.init_from).replace("\\", "/") if args.init_from else None,
                     "num_classes": num_classes,
                     "glosses": glosses,

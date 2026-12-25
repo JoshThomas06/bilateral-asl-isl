@@ -6,3 +6,4 @@ scikit-learn>=1.4.0
 matplotlib>=3.8.0
 sacrebleu>=2.4.0
 tqdm>=4.66.0
+pyttsx3>=2.90

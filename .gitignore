@@ -5,11 +5,22 @@ data/raw_isl/
 data/raw_asl/
 data/processed_hands/
 data/processed_full/
-data/canonical_poses/
-checkpoints/
+data/user_calibration/
+results/plots/debug_*.png
 *.mp4
 *.avi
 *.mov
 *.zip
+
+# Ignore heavy/personal checkpoints and extracted tensors by default
+checkpoints/*
 *.pt
 *.npy
+
+# Explicitly include lightweight (~5.3 MB total) production inference assets for clone-and-run
+!checkpoints/isl_best.pt
+!checkpoints/asl_best.pt
+!data/canonical_poses/
+!data/canonical_poses/isl/
+!data/canonical_poses/asl/
+!data/canonical_poses/**/*.npy

@@ -1,15 +1,18 @@
-"""Module 8: Fast 3-Shot Signer Calibration & Anti-Forgetting Fine-Tuning.
+"""Module 8: Fast 3-Shot Signer Calibration + 51st IDLE/Non-Sign Rejection Class.
 
-Records 3 clean 2.2-second desk-webcam clips per target word using the exact live
-preprocessing pipeline (full 640x480 un-flipped MediaPipe Holistic `model_complexity=1`,
-`min_conf=0.30`, hip masking, 3-frame carry-forward, `trim_idle`, `interp1d` T=30),
-saves them to `data/user_calibration/{lang}/`, and fine-tunes the base checkpoint
-(`checkpoints/isl_full.pt` or `checkpoints/asl_hands_vel.pt`) for 25 epochs (`lr=3e-4`,
-batch size 16) mixing original training `.npy` clips with 5x oversampled user clips
-to adapt to your desk camera without forgetting the remaining 41 words.
+Records:
+  1. 3 clean 2.2-second desk-webcam clips per target word using the exact live
+     preprocessing pipeline (full 640x480 un-flipped MediaPipe Holistic `model_complexity=1`,
+     `min_conf=0.30`, hip masking, 3-frame carry-forward, `trim_idle`, `interp1d` T=30),
+     saved to `data/user_calibration/{lang}/{hands,full}/`.
+  2. Optional 15-second continuous IDLE / Non-Sign background phase (`--record-idle`, ON by
+     default) sliced into 15 overlapping 30-frame `(30, D)` clips saved to
+     `data/user_calibration/{lang}/idle/`.
 
-Saves the adapted model to `checkpoints/{lang}_calibrated.pt`, which `src/06_live_demo.py`
-automatically prefers on launch (pass `--base-model` to switch back).
+Fine-tunes the base/best checkpoint for 25 epochs (`lr=3e-4`, batch size 16), expanding the
+final classification head from 50 -> 51 classes (class 50 = `IDLE`) while preserving all 50
+pretrained word rows intact, mixing original training clips + 5x oversampled user clips +
+IDLE clips. Saves to `checkpoints/{lang}_calibrated.pt` WITHOUT touching paper benchmark JSONs.
 """
 
 from __future__ import annotations
@@ -34,7 +37,7 @@ SRC_DIR = Path(__file__).resolve().parent
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
-from mediapipe_utils import extract_frame_with_results
+from mediapipe_utils import _resample_sequence, extract_frame_with_results
 
 
 def _load_module(module_name: str, filename: str):
@@ -70,6 +73,9 @@ load_canonical_pose = stitcher_mod.load_canonical_pose
 DEFAULT_WORDS = "WE,HOUSE,PAINT,BIG,DOOR,LOCK,GOOD,BOOK,SIGN"
 COUNTDOWN_SEC = 0.6
 RECORD_SEC = 2.2
+IDLE_RECORD_SEC = 15.0
+IDLE_NUM_CLIPS = 15
+IDLE_CLASS_ID = 50
 PANE_W = 640
 PANE_H = 560
 CANVAS_BOTTOM = 452
@@ -332,6 +338,215 @@ def record_calibration_clips(
     return total_saved
 
 
+def record_idle_background_clips(
+    lang: str,
+    duration_sec: float = IDLE_RECORD_SEC,
+    num_clips: int = IDLE_NUM_CLIPS,
+    camera_index: int = 0,
+    cal_root: Path = Path("data/user_calibration"),
+) -> int:
+    """Record a 15-second non-sign background stream and slice into 12-15 overlapping (30, D) IDLE clips."""
+    idle_dir = cal_root / lang / "idle"
+    idle_dir.mkdir(parents=True, exist_ok=True)
+
+    cap, used_idx, backend_name = open_webcam(camera_index)
+    rec_state = "IDLE"  # IDLE | RECORDING | DONE
+    state_t0 = 0.0
+    stream_126: List[np.ndarray] = []
+    stream_255: List[np.ndarray] = []
+    fps_win: deque = deque(maxlen=20)
+    prev_t = time.perf_counter()
+
+    prompts = [
+        "1. Rest hands naturally on desk / lap",
+        "2. Adjust glasses / touch face casually",
+        "3. Raise hands briefly (non-sign motion)",
+        "4. Hold THUMBS-UP (Send control gesture)",
+        "5. Hold CROSSED WRISTS (Undo gesture)",
+    ]
+
+    print(f"\n=== 15-SECOND IDLE / NON-SIGN RECORDING ({lang.upper()}) ===")
+    print("Press [SPACE] to start recording 15s of natural non-sign motions, or [S] to skip.\n")
+
+    with mp.solutions.holistic.Holistic(
+        static_image_mode=False,
+        model_complexity=1,
+        refine_face_landmarks=False,
+        min_detection_confidence=0.30,
+        min_tracking_confidence=0.30,
+    ) as holistic:
+        while rec_state != "DONE":
+            now = time.perf_counter()
+            prev_t = now
+
+            ok, raw_frame = cap.read()
+            if not ok or raw_frame is None:
+                continue
+
+            raw_640 = cv2.resize(raw_frame, (640, 480), interpolation=cv2.INTER_LINEAR)
+            v126, v255, left_ok, right_ok, results = extract_frame_with_results(raw_640, holistic)
+            v255 = mask_hip_landmarks(v255, "full")
+
+            progress_frac: Optional[float] = None
+            if rec_state == "IDLE":
+                banner_txt = f"READY -- Press [SPACE] for {duration_sec:.0f}s IDLE background capture ([S] Skip)"
+                banner_col = (145, 235, 190)
+            else:
+                elapsed = now - state_t0
+                progress_frac = min(1.0, elapsed / duration_sec)
+                stream_126.append(v126)
+                stream_255.append(v255)
+                banner_txt = f"RECORDING IDLE / NON-SIGN... {elapsed:.1f}s / {duration_sec:.0f}s ({len(stream_255)}f)"
+                banner_col = (85, 95, 255)
+                if elapsed >= duration_sec:
+                    rec_state = "DONE"
+
+            draw_debug_mediapipe_overlay(raw_640, results)
+            disp = cv2.flip(raw_640, 1)
+            draw_framing_guide(disp)
+
+            fps_win.append(time.perf_counter() - now)
+            avg_fps = 1.0 / max(float(np.mean(fps_win)), 1e-6)
+
+            left = np.full((PANE_H, PANE_W, 3), (20, 24, 34), dtype=np.uint8)
+            left[0:CANVAS_BOTTOM, 0:PANE_W] = cv2.resize(disp, (PANE_W, CANVAS_BOTTOM))
+
+            cv2.rectangle(left, (0, 0), (PANE_W, 86), (18, 22, 34), -1)
+            cv2.putText(
+                left,
+                f"IDLE / NON-SIGN CLASS #50 ({lang.upper()}) -- {duration_sec:.0f}s Continuous Capture",
+                (10, 24),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.50,
+                (105, 225, 255),
+                2,
+            )
+            cv2.putText(left, f"{avg_fps:4.1f} FPS", (546, 24), cv2.FONT_HERSHEY_SIMPLEX, 0.48, (130, 245, 175), 2)
+            l_bg = (35, 145, 72) if left_ok else (50, 50, 150)
+            r_bg = (35, 145, 72) if right_ok else (50, 50, 150)
+            cv2.rectangle(left, (10, 34), (112, 54), l_bg, -1)
+            cv2.putText(left, f"L-Hand: {'OK' if left_ok else 'NO'}", (17, 49), cv2.FONT_HERSHEY_SIMPLEX, 0.43, (255, 255, 255), 1)
+            cv2.rectangle(left, (120, 34), (222, 54), r_bg, -1)
+            cv2.putText(left, f"R-Hand: {'OK' if right_ok else 'NO'}", (127, 49), cv2.FONT_HERSHEY_SIMPLEX, 0.43, (255, 255, 255), 1)
+            cv2.putText(left, banner_txt[:68], (10, 75), cv2.FONT_HERSHEY_SIMPLEX, 0.47, banner_col, 2)
+
+            if progress_frac is not None:
+                cv2.rectangle(left, (0, 81), (PANE_W, 87), (45, 45, 60), -1)
+                cv2.rectangle(left, (0, 81), (int(PANE_W * progress_frac), 87), (65, 75, 255), -1)
+                cv2.rectangle(left, (2, 88), (PANE_W - 2, CANVAS_BOTTOM - 2), (65, 75, 255), 3)
+
+            cv2.rectangle(left, (0, CANVAS_BOTTOM), (PANE_W, PANE_H), (22, 27, 40), -1)
+            cv2.putText(
+                left,
+                "Trains class #50 (IDLE) so resting/gestures never trigger false words.",
+                (10, 488),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.45,
+                (145, 235, 195),
+                1,
+            )
+            cv2.putText(
+                left,
+                "[SPACE] Start 15s IDLE Capture   [S] Skip IDLE Phase   [Q] Abort",
+                (10, 542),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.42,
+                (180, 192, 212),
+                1,
+            )
+
+            # Right pane: Clear checklist of non-sign motions to perform
+            right = np.full((PANE_H, PANE_W, 3), (18, 22, 32), dtype=np.uint8)
+            cv2.rectangle(right, (0, 0), (PANE_W, 48), (36, 52, 82), -1)
+            cv2.putText(right, "NON-SIGN / IDLE MOTION GUIDE (15s)", (16, 31), cv2.FONT_HERSHEY_SIMPLEX, 0.58, (240, 246, 255), 2)
+            cv2.putText(
+                right,
+                "Cycle through these motions during the 15s clip:",
+                (20, 92),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.52,
+                (110, 235, 210),
+                1,
+            )
+            active_step = int((progress_frac or 0.0) * len(prompts)) if rec_state == "RECORDING" else -1
+            for idx, line in enumerate(prompts):
+                y_line = 148 + idx * 54
+                is_cur = idx == min(len(prompts) - 1, active_step)
+                bg = (40, 96, 128) if is_cur else (28, 34, 48)
+                fg = (255, 255, 255) if is_cur else (195, 208, 228)
+                cv2.rectangle(right, (20, y_line - 26), (PANE_W - 20, y_line + 14), bg, -1)
+                cv2.putText(right, line, (32, y_line), cv2.FONT_HERSHEY_SIMPLEX, 0.54, fg, 2 if is_cur else 1)
+
+            cv2.putText(
+                right,
+                f"Output: {num_clips} overlapping (30, D) clips -> data/user_calibration/{lang}/idle/",
+                (20, 486),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.42,
+                (165, 190, 220),
+                1,
+            )
+
+            cv2.imshow(f"IDLE Background Capture ({lang.upper()} | cam {used_idx}/{backend_name})", np.concatenate([left, right], axis=1))
+            key = cv2.waitKey(1) & 0xFF
+            if key in (ord("s"), ord("S"), ord("q"), ord("Q"), 27):
+                stream_126.clear()
+                stream_255.clear()
+                break
+            elif key == 32 and rec_state == "IDLE":
+                rec_state = "RECORDING"
+                state_t0 = time.perf_counter()
+                stream_126.clear()
+                stream_255.clear()
+
+    cap.release()
+    cv2.destroyAllWindows()
+
+    total_f = len(stream_255)
+    if total_f < 30:
+        print(f"[IDLE] Skipped or too short ({total_f} frames < 30).")
+        return 0
+
+    arr_126_all = np.stack(stream_126, axis=0).astype(np.float32)
+    arr_255_all = np.stack(stream_255, axis=0).astype(np.float32)
+    win_len = min(total_f, max(30, int(round(total_f / 7.5))))
+    max_start = max(0, total_f - win_len)
+    n_out = max(12, min(num_clips, max_start + 1)) if max_start >= 11 else num_clips
+    starts = np.linspace(0, max_start, num=n_out, dtype=int)
+
+    ts_tag = int(time.time() * 1000) % 100000
+    saved = 0
+    for idx, s in enumerate(starts):
+        e = min(total_f, int(s) + win_len)
+        c126 = _resample_sequence(arr_126_all[int(s):e], 30)
+        c255 = mask_hip_landmarks(_resample_sequence(arr_255_all[int(s):e], 30), "full")
+        np.save(idle_dir / f"{IDLE_CLASS_ID}_idle_hands_{idx:02d}_{ts_tag}.npy", c126.astype(np.float32))
+        np.save(idle_dir / f"{IDLE_CLASS_ID}_idle_full_{idx:02d}_{ts_tag}.npy", c255.astype(np.float32))
+        saved += 1
+
+    print(f"[IDLE] Saved {saved} overlapping (30, D) IDLE clips to {idle_dir} (from {total_f} captured frames).")
+    return saved
+
+
+def load_idle_tensors(
+    lang: str,
+    mode: str,
+    cal_root: Path = Path("data/user_calibration"),
+) -> Tuple[np.ndarray, np.ndarray]:
+    idle_dir = cal_root / lang / "idle"
+    dim = 255 if mode == "full" else 126
+    if not idle_dir.exists():
+        return np.zeros((0, 30, dim), dtype=np.float32), np.zeros((0,), dtype=np.int64)
+    files = sorted(idle_dir.glob(f"*_idle_{mode}_*.npy"))
+    if not files and (idle_dir / mode).exists():
+        files = sorted((idle_dir / mode).glob("*.npy"))
+    xs = [np.load(f).astype(np.float32, copy=False) for f in files]
+    if not xs:
+        return np.zeros((0, 30, dim), dtype=np.float32), np.zeros((0,), dtype=np.int64)
+    ys = np.full((len(xs),), IDLE_CLASS_ID, dtype=np.int64)
+    return np.stack(xs, axis=0), ys
+
+
 def load_calibration_tensors(
     lang: str,
     mode: str,
@@ -374,41 +589,69 @@ def finetune_calibrated_model(
     input_dim: int = int(base_ckpt["input_dim"])
     use_velocity: bool = bool(base_ckpt.get("use_velocity", False))
     use_accel: bool = bool(base_ckpt.get("use_accel", False))
-    num_classes: int = int(base_ckpt["num_classes"])
+    base_num_classes: int = int(base_ckpt["num_classes"])
 
     x_cal, y_cal = load_calibration_tensors(lang, mode, cal_root)
-    if len(y_cal) == 0:
-        raise RuntimeError(f"No calibration .npy clips found in {cal_root / lang / mode}. Record shots first!")
+    x_idle, y_idle = load_idle_tensors(lang, mode, cal_root)
+    if len(y_cal) == 0 and len(y_idle) == 0:
+        raise RuntimeError(f"No calibration or IDLE .npy clips found in {cal_root / lang}. Record shots first!")
+
+    has_idle = len(y_idle) > 0
+    num_classes = max(base_num_classes, IDLE_CLASS_ID + 1) if has_idle else base_num_classes
+    glosses_out = list(glosses)
+    if has_idle and (len(glosses_out) <= IDLE_CLASS_ID or glosses_out[IDLE_CLASS_ID] != "IDLE"):
+        glosses_out = glosses[:IDLE_CLASS_ID] + ["IDLE"]
 
     x_orig_tr, y_orig_tr, x_orig_te, y_orig_te = load_real_data(lang, mode, concept_map)
 
-    # Mix original training data + 5x oversampled user calibration clips (anti-forgetting)
-    x_cal_over = np.concatenate([x_cal] * oversample, axis=0)
-    y_cal_over = np.concatenate([y_cal] * oversample, axis=0)
-    x_mix = np.concatenate([x_orig_tr, x_cal_over], axis=0)
-    y_mix = np.concatenate([y_orig_tr, y_cal_over], axis=0)
+    # Mix original training data + 5x oversampled user clips + 3x oversampled IDLE clips (anti-forgetting)
+    mix_x_parts = [x_orig_tr]
+    mix_y_parts = [y_orig_tr]
+    if len(y_cal) > 0:
+        mix_x_parts.extend([x_cal] * oversample)
+        mix_y_parts.extend([y_cal] * oversample)
+    if has_idle:
+        idle_over = 3
+        mix_x_parts.extend([x_idle] * idle_over)
+        mix_y_parts.extend([y_idle] * idle_over)
+    x_mix = np.concatenate(mix_x_parts, axis=0)
+    y_mix = np.concatenate(mix_y_parts, axis=0)
 
     train_ds = PoseSequenceDataset(x_mix, y_mix, mode=mode, augment=True, use_velocity=use_velocity, use_accel=use_accel, seed=seed)
     test_ds = PoseSequenceDataset(x_orig_te, y_orig_te, mode=mode, augment=False, use_velocity=use_velocity, use_accel=use_accel, seed=seed + 1)
-    cal_eval_ds = PoseSequenceDataset(x_cal, y_cal, mode=mode, augment=False, use_velocity=use_velocity, use_accel=use_accel, seed=seed + 2)
+    cal_eval_ds = PoseSequenceDataset(x_cal, y_cal, mode=mode, augment=False, use_velocity=use_velocity, use_accel=use_accel, seed=seed + 2) if len(y_cal) > 0 else None
+    idle_eval_ds = PoseSequenceDataset(x_idle, y_idle, mode=mode, augment=False, use_velocity=use_velocity, use_accel=use_accel, seed=seed + 3) if has_idle else None
 
     train_loader = DataLoader(train_ds, batch_size=batch_size, shuffle=True, pin_memory=(device.type == "cuda"))
     test_loader = DataLoader(test_ds, batch_size=32, shuffle=False, pin_memory=(device.type == "cuda"))
-    cal_loader = DataLoader(cal_eval_ds, batch_size=32, shuffle=False, pin_memory=(device.type == "cuda"))
+    cal_loader = DataLoader(cal_eval_ds, batch_size=32, shuffle=False, pin_memory=(device.type == "cuda")) if cal_eval_ds else None
+    idle_loader = DataLoader(idle_eval_ds, batch_size=32, shuffle=False, pin_memory=(device.type == "cuda")) if idle_eval_ds else None
 
     model = build_model(arch=arch, input_dim=input_dim, num_classes=num_classes).to(device)
-    model.load_state_dict(base_ckpt["model_state_dict"])
+    # Copy all pretrained encoder weights + preserve original 50 classification rows intact when expanding 50 -> 51
+    pre_state = base_ckpt["model_state_dict"]
+    cur_state = model.state_dict()
+    for k, v in pre_state.items():
+        if k not in cur_state:
+            continue
+        if cur_state[k].shape == v.shape:
+            cur_state[k] = v
+        elif k == "classifier.3.weight" and cur_state[k].shape[0] > v.shape[0] and cur_state[k].shape[1] == v.shape[1]:
+            cur_state[k][: v.shape[0]] = v
+        elif k == "classifier.3.bias" and cur_state[k].shape[0] > v.shape[0]:
+            cur_state[k][: v.shape[0]] = v
+    model.load_state_dict(cur_state)
 
     criterion = nn.CrossEntropyLoss(label_smoothing=0.05)
     optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=1e-4)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=max(1, epochs))
 
     pre_test = evaluate(model, test_loader, criterion, device)
-    pre_cal = evaluate(model, cal_loader, criterion, device)
+    pre_cal_str = f"{evaluate(model, cal_loader, criterion, device)['top1_acc']*100:.2f}%" if cal_loader else "N/A"
     print(
-        f"\n=== FINE-TUNING {lang.upper()} CALIBRATION ({base_ckpt_path.name} -> {lang}_calibrated.pt) ===\n"
-        f"Original train: {len(y_orig_tr)} | User cal clips: {len(y_cal)} (x{oversample} = {len(y_cal_over)}) | Total: {len(y_mix)}\n"
-        f"Before fine-tune -> Held-out Test Top-1: {pre_test['top1_acc']*100:.2f}% | Your Clips Top-1: {pre_cal['top1_acc']*100:.2f}%"
+        f"\n=== FINE-TUNING {lang.upper()} CALIBRATION ({base_ckpt_path.name} -> {lang}_calibrated.pt | {num_classes} classes) ===\n"
+        f"Original train: {len(y_orig_tr)} | User cal: {len(y_cal)} (x{oversample}) | IDLE clips: {len(y_idle)} (x3) | Total: {len(y_mix)}\n"
+        f"Before fine-tune -> Held-out 50-word Top-1: {pre_test['top1_acc']*100:.2f}% | Your Clips Top-1: {pre_cal_str}"
     )
 
     t0 = time.perf_counter()
@@ -425,19 +668,21 @@ def finetune_calibrated_model(
         scheduler.step()
         if ep in (1, 10, 20, epochs):
             te = evaluate(model, test_loader, criterion, device)
-            ce = evaluate(model, cal_loader, criterion, device)
+            ce_str = f"{evaluate(model, cal_loader, criterion, device)['top1_acc']*100:5.2f}%" if cal_loader else "  N/A"
+            ie_str = f" | IDLE={evaluate(model, idle_loader, criterion, device)['top1_acc']*100:5.2f}%" if idle_loader else ""
             print(
-                f"  Epoch {ep:02d}/{epochs:02d} | Held-out Test Top-1={te['top1_acc']*100:5.2f}% "
-                f"(Macro-F1={te['macro_f1']:.4f}) | Your Clips Top-1={ce['top1_acc']*100:5.2f}%"
+                f"  Epoch {ep:02d}/{epochs:02d} | Held-out 50w Top-1={te['top1_acc']*100:5.2f}% "
+                f"(F1={te['macro_f1']:.4f}) | User={ce_str}{ie_str}"
             )
 
     elapsed = time.perf_counter() - t0
     post_test = evaluate(model, test_loader, criterion, device)
-    post_cal = evaluate(model, cal_loader, criterion, device)
+    post_cal_acc = float(evaluate(model, cal_loader, criterion, device)["top1_acc"]) if cal_loader else 0.0
+    post_idle_acc = float(evaluate(model, idle_loader, criterion, device)["top1_acc"]) if idle_loader else 0.0
 
     out_path = Path("checkpoints") / f"{lang}_calibrated.pt"
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    cal_words = sorted({glosses[int(cid)] for cid in y_cal})
+    cal_words = sorted({glosses[int(cid)] for cid in y_cal}) if len(y_cal) > 0 else []
     torch.save(
         {
             "model_state_dict": model.state_dict(),
@@ -449,35 +694,47 @@ def finetune_calibrated_model(
             "use_accel": use_accel,
             "hips_masked": (mode == "full"),
             "num_classes": num_classes,
-            "glosses": glosses,
+            "has_idle_class": has_idle,
+            "idle_class_id": IDLE_CLASS_ID if has_idle else None,
+            "glosses": glosses_out,
             "calibrated": True,
             "calibrated_words": cal_words,
             "num_cal_clips": int(len(y_cal)),
+            "num_idle_clips": int(len(y_idle)),
             "base_checkpoint": str(base_ckpt_path).replace("\\", "/"),
             "metrics": {
                 "heldout_top1_acc": round(float(post_test["top1_acc"]), 4),
                 "heldout_macro_f1": round(float(post_test["macro_f1"]), 4),
-                "user_cal_top1_acc": round(float(post_cal["top1_acc"]), 4),
+                "user_cal_top1_acc": round(post_cal_acc, 4),
+                "idle_reject_acc": round(post_idle_acc, 4),
             },
         },
         out_path,
     )
     print(
         f"\n[CALIBRATION COMPLETE in {elapsed:.1f}s]\n"
-        f"  Saved checkpoint : {out_path}\n"
+        f"  Saved checkpoint : {out_path} ({num_classes} classes, has_idle={has_idle})\n"
         f"  Calibrated words : {cal_words}\n"
         f"  Held-out 50-word : Top-1={post_test['top1_acc']*100:.2f}%, Macro-F1={post_test['macro_f1']:.4f} (no forgetting!)\n"
-        f"  Your desk clips  : Top-1={post_cal['top1_acc']*100:.2f}%\n"
+        f"  Your desk clips  : Top-1={post_cal_acc*100:.2f}% | IDLE rejection={post_idle_acc*100:.2f}%\n"
+        f"  Paper JSONs      : Untouched (results/recognition_metrics.json & architecture_benchmark.json preserved)\n"
         f"  Next step        : Run `python src/06_live_demo.py` (auto-loads {out_path.name}; use --base-model to revert)."
     )
     return out_path
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Fast 3-shot signer calibration for desk webcam adaptation.")
+    parser = argparse.ArgumentParser(description="Fast 3-shot signer calibration + 51st IDLE class.")
     parser.add_argument("--lang", choices=["isl", "asl"], required=True)
     parser.add_argument("--words", type=str, default=DEFAULT_WORDS, help="Comma-separated glosses to calibrate.")
     parser.add_argument("--shots", type=int, default=3, help="Clean 2.2s clips per word.")
+    parser.add_argument(
+        "--record-idle",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Record a 15s background non-sign phase to train class #50 (IDLE). Use --no-record-idle to skip.",
+    )
+    parser.add_argument("--idle-seconds", type=float, default=IDLE_RECORD_SEC)
     parser.add_argument("--epochs", type=int, default=25)
     parser.add_argument("--lr", type=float, default=3e-4)
     parser.add_argument("--batch-size", type=int, default=16)
@@ -503,6 +760,13 @@ def main() -> None:
             camera_index=args.camera,
         )
         print(f"Recorded {saved} new calibration clips for {args.lang.upper()}.")
+        if args.record_idle:
+            idle_saved = record_idle_background_clips(
+                lang=args.lang,
+                duration_sec=args.idle_seconds,
+                camera_index=args.camera,
+            )
+            print(f"Recorded {idle_saved} new IDLE rejection clips for {args.lang.upper()}.")
 
     base_ckpt = select_best_checkpoint(args.lang, prefer_calibrated=False)
     finetune_calibrated_model(

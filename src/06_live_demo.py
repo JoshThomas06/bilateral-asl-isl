@@ -27,8 +27,10 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import queue
 import random
 import sys
+import threading
 import time
 from collections import deque
 from pathlib import Path
@@ -190,8 +192,72 @@ def load_challenge_phrases(phrases_path: Path = Path("configs/grammar_test_phras
     return selected if selected else fallback
 
 
+class OfflineTTSWorker:
+    """Non-blocking offline pyttsx3 daemon worker (0 MB GPU VRAM, zero OpenCV FPS drop)."""
+
+    def __init__(self) -> None:
+        self._queue: "queue.Queue[Optional[str]]" = queue.Queue(maxsize=4)
+        self.available: bool = False
+        try:
+            import pyttsx3  # noqa: F401
+            self.available = True
+        except Exception:
+            self.available = False
+        self._thread: Optional[threading.Thread] = None
+        if self.available:
+            self._thread = threading.Thread(target=self._run, name="OfflineTTSWorker", daemon=True)
+            self._thread.start()
+
+    def _run(self) -> None:
+        try:
+            import comtypes
+            comtypes.CoInitialize()
+        except Exception:
+            pass
+        engine = None
+        try:
+            import pyttsx3
+            engine = pyttsx3.init()
+            engine.setProperty("rate", 172)
+        except Exception as exc:
+            print(f"[TTS] Offline engine init failed (continuing silent): {exc}")
+            self.available = False
+            return
+
+        while True:
+            text = self._queue.get()
+            if text is None:
+                break
+            try:
+                engine.say(text)
+                engine.runAndWait()
+            except Exception as exc:
+                print(f"[TTS] Speak error: {exc}")
+
+    def speak(self, text: str) -> None:
+        if not self.available or not text.strip():
+            return
+        # Drop stale queued utterances so TTS stays snappy and never backs up
+        while not self._queue.empty():
+            try:
+                self._queue.get_nowait()
+            except queue.Empty:
+                break
+        try:
+            self._queue.put_nowait(text.strip())
+        except queue.Full:
+            pass
+
+    def close(self) -> None:
+        if self.available:
+            try:
+                self._queue.put_nowait(None)
+            except queue.Full:
+                pass
+
+
 class SignClassifier:
-    """Wrapper around any saved temporal checkpoint (auto-handles arch, hip masking, mode, vel & accel)."""
+    """Wrapper around any saved temporal checkpoint (50-class base/best OR 51-class calibrated w/ IDLE)."""
 
     def __init__(self, ckpt_path: Path, device: torch.device) -> None:
         self.ckpt_path = ckpt_path
@@ -206,6 +272,12 @@ class SignClassifier:
         self.hips_masked: bool = bool(ckpt.get("hips_masked", self.mode == "full"))
         self.num_classes: int = int(ckpt["num_classes"])
         self.glosses: List[str] = list(ckpt["glosses"])
+        if ckpt.get("has_idle_class") and ckpt.get("idle_class_id") is not None:
+            self.idle_class_id: Optional[int] = int(ckpt["idle_class_id"])
+        elif self.num_classes > 50 and self.glosses and self.glosses[-1].upper() == "IDLE":
+            self.idle_class_id = self.num_classes - 1
+        else:
+            self.idle_class_id = None
 
         expected_base = 255 if self.mode == "full" else 126
         kin_mult = 3 if self.use_accel else (2 if self.use_velocity else 1)
@@ -838,8 +910,10 @@ def compose_left_pane(
     phrase_tokens: List[Tuple[int, str, str]],
     english_sentence: str,
     last_top3: List[Tuple[int, str, float]],
+    tts_enabled: bool = False,
+    transcript_log: Optional[List[Tuple[str, str]]] = None,
 ) -> np.ndarray:
-    """Render clean 640x560 left pane with dedicated Captured + Natural English box."""
+    """Render clean 640x560 left pane with Captured + Natural English box & Two-Way Transcript."""
     src_lang = "ASL" if direction == "asl_to_isl" else "ISL"
     left = np.full((PANE_H, PANE_W, 3), (20, 24, 34), dtype=np.uint8)
     cam_view = cv2.resize(display_frame, (PANE_W, CANVAS_BOTTOM), interpolation=cv2.INTER_LINEAR)
@@ -858,25 +932,31 @@ def compose_left_pane(
     cv2.putText(left, "2: COMMUNICATION MODE", (282, 21), cv2.FONT_HERSHEY_SIMPLEX, 0.48, t2_fg, 2 if app_mode == "communication" else 1)
     cv2.putText(left, f"{avg_fps:4.1f} FPS", (546, 21), cv2.FONT_HERSHEY_SIMPLEX, 0.48, (130, 245, 175), 2)
 
-    # 2. Compact Status Strip with Clean Green/Red Hand Status Pills (y=32..86)
+    # 2. Compact Status Strip with Clean Green/Red Hand Status Pills + TTS Indicator (y=32..86)
     overlay = left.copy()
     cv2.rectangle(overlay, (0, 32), (PANE_W, 86), (20, 24, 36), -1)
     cv2.addWeighted(overlay, 0.80, left, 0.20, 0, left)
 
     dir_txt = "ASL -> ISL" if direction == "asl_to_isl" else "ISL -> ASL"
-    cv2.putText(left, dir_txt, (12, 53), cv2.FONT_HERSHEY_SIMPLEX, 0.50, (110, 240, 200), 2)
+    cv2.putText(left, dir_txt, (10, 53), cv2.FONT_HERSHEY_SIMPLEX, 0.49, (110, 240, 200), 2)
 
     # Clean green/red L-Hand & R-Hand pills
     l_pill_bg = (35, 145, 72) if left_ok else (50, 50, 150)
     r_pill_bg = (35, 145, 72) if right_ok else (50, 50, 150)
-    cv2.rectangle(left, (120, 37), (222, 57), l_pill_bg, -1)
-    cv2.putText(left, f"L-Hand: {'OK' if left_ok else 'NO'}", (127, 52), cv2.FONT_HERSHEY_SIMPLEX, 0.43, (255, 255, 255), 1)
-    cv2.rectangle(left, (230, 37), (332, 57), r_pill_bg, -1)
-    cv2.putText(left, f"R-Hand: {'OK' if right_ok else 'NO'}", (237, 52), cv2.FONT_HERSHEY_SIMPLEX, 0.43, (255, 255, 255), 1)
+    cv2.rectangle(left, (112, 37), (206, 57), l_pill_bg, -1)
+    cv2.putText(left, f"L-Hand:{'OK' if left_ok else 'NO'}", (118, 52), cv2.FONT_HERSHEY_SIMPLEX, 0.41, (255, 255, 255), 1)
+    cv2.rectangle(left, (212, 37), (306, 57), r_pill_bg, -1)
+    cv2.putText(left, f"R-Hand:{'OK' if right_ok else 'NO'}", (218, 52), cv2.FONT_HERSHEY_SIMPLEX, 0.41, (255, 255, 255), 1)
 
-    cap_txt = "AUTO" if auto_mode else "MANUAL"
+    cap_txt = "AUTO" if auto_mode else "MAN"
     ov_txt = "ON" if show_debug_overlay else "OFF"
-    cv2.putText(left, f"Cap: {cap_txt} | [K] Skel:{ov_txt}", (344, 52), cv2.FONT_HERSHEY_SIMPLEX, 0.43, (210, 222, 240), 1)
+    cv2.putText(left, f"Cap:{cap_txt} [K]Skel:{ov_txt}", (314, 52), cv2.FONT_HERSHEY_SIMPLEX, 0.41, (210, 222, 240), 1)
+
+    tts_bg = (35, 138, 95) if tts_enabled else (46, 52, 68)
+    tts_fg = (255, 255, 255) if tts_enabled else (170, 182, 202)
+    cv2.rectangle(left, (524, 37), (632, 57), tts_bg, -1)
+    cv2.putText(left, f"[T] TTS:{'ON' if tts_enabled else 'OFF'}", (531, 52), cv2.FONT_HERSHEY_SIMPLEX, 0.41, tts_fg, 1)
+
     cv2.putText(left, banner_text[:68], (12, 76), cv2.FONT_HERSHEY_SIMPLEX, 0.48, banner_color, 2)
 
     if progress_frac is not None:
@@ -894,6 +974,23 @@ def compose_left_pane(
         cv2.putText(left, gesture_hold_label, (28, gy + 22), cv2.FONT_HERSHEY_SIMPLEX, 0.50, (15, 20, 28), 2)
     elif flash_active and flash_text:
         _draw_flash_banner(left, flash_text, flash_color, icon=flash_icon, y_top=94)
+
+    # 2b. Compact Two-Way Conversation Transcript Log (Communication Mode only, bottom of camera pane)
+    if app_mode == "communication" and transcript_log:
+        recent_turns = list(transcript_log)[-4:]
+        box_h = 20 + len(recent_turns) * 18 + 6
+        y_top_tr = max(134, CANVAS_BOTTOM - box_h - 6)
+        y_bot_tr = CANVAS_BOTTOM - 6
+        tr_overlay = left.copy()
+        cv2.rectangle(tr_overlay, (8, y_top_tr), (PANE_W - 8, y_bot_tr), (16, 21, 33), -1)
+        cv2.addWeighted(tr_overlay, 0.78, left, 0.22, 0, left)
+        cv2.rectangle(left, (8, y_top_tr), (PANE_W - 8, y_bot_tr), (70, 92, 128), 1)
+        cv2.putText(left, "CONVERSATION TRANSCRIPT", (16, y_top_tr + 14), cv2.FONT_HERSHEY_SIMPLEX, 0.37, (155, 195, 230), 1)
+        for t_idx, (dir_tag, sentence) in enumerate(recent_turns):
+            ty = y_top_tr + 31 + t_idx * 18
+            tag_col = (110, 240, 195) if "ISL->ASL" in dir_tag else (95, 205, 255)
+            cv2.putText(left, dir_tag, (16, ty), cv2.FONT_HERSHEY_SIMPLEX, 0.40, tag_col, 1)
+            cv2.putText(left, f'"{sentence}"'[:54], (102, ty), cv2.FONT_HERSHEY_SIMPLEX, 0.41, (238, 244, 255), 1)
 
     # 3. Spacious Bottom Panel (y=452..560, height 108px)
     cv2.rectangle(left, (0, CANVAS_BOTTOM), (PANE_W, PANE_H), (22, 27, 40), -1)
@@ -1007,10 +1104,10 @@ def compose_left_pane(
         # Row 4: Key legend
         cv2.putText(
             left,
-            "[M] Train [SPACE] Rec [R] Re-Rec [1-3] Swap [BKSP] Undo [ENTER] Translate [TAB] Lang [K] Skel [C] Clr",
-            (8, 551),
+            "[M] Train [SPACE] Start/Stop [R] Re-Rec [1-3] Swap [BKSP] Undo [ENTER] Send [T] TTS [TAB] Lang [C] Clr",
+            (6, 551),
             cv2.FONT_HERSHEY_SIMPLEX,
-            0.33,
+            0.32,
             (175, 188, 210),
             1,
         )
@@ -1210,6 +1307,11 @@ def run_verify_render(
         phrase_tokens=toks,
         english_sentence=gloss_to_english(toks, source_lang="isl"),
         last_top3=[(30, "PAINT", 0.938), (25, "LOCK", 0.019), (37, "SIGN", 0.011)],
+        tts_enabled=True,
+        transcript_log=[
+            ("[ISL->ASL]", "We paint the house."),
+            ("[ASL->ISL]", "She locks the big door."),
+        ],
     )
     right_m2 = render_bot_frame(
         vec_255=stitched[50],
@@ -1464,10 +1566,13 @@ def run_live_webcam(
     challenge_ref_cid: int = -1
     challenge_ref_pos: float = 0.0
 
-    # Communication Mode buffer (starts EMPTY)
+    # Communication Mode buffer & Two-Way Transcript Log (starts EMPTY)
     phrase_tokens: List[Tuple[int, str, str]] = []
     last_top3: List[Tuple[int, str, float]] = []
     last_comm_capture_t: float = 0.0
+    transcript_log: deque = deque(maxlen=4)
+    tts_enabled: bool = False
+    tts_worker = OfflineTTSWorker()
 
     flash_text = ""
     flash_color: Tuple[int, int, int] = (35, 165, 80)
@@ -1573,6 +1678,17 @@ def run_live_webcam(
             playback_glosses = []
             right_badge = ""
 
+    def log_and_speak_turn(tokens: List[Tuple[int, str, str]]) -> str:
+        eng = gloss_to_english(tokens, source_lang=src_lang())
+        if eng:
+            dir_tag = f"[{src_lang().upper()}->{tgt_lang().upper()}]"
+            entry = (dir_tag, eng)
+            if not transcript_log or transcript_log[-1] != entry:
+                transcript_log.append(entry)
+            if tts_enabled:
+                tts_worker.speak(eng)
+        return eng
+
     def finalize_episode(mode_label: str, is_auto: bool = False, timed_out: bool = False) -> None:
         nonlocal last_top3, challenge_step, post_sign_cooldown_until, auto_armed, hands_rested_since
         nonlocal last_comm_capture_t
@@ -1599,9 +1715,21 @@ def run_live_webcam(
             )
             return
 
-        top3 = active_clf().predict_topk(arr_126, arr_255, k=3)
+        clf = active_clf()
+        top3 = clf.predict_topk(arr_126, arr_255, k=3)
         cid, gloss, conf = top3[0]
         top3_str = " | ".join(f"#{i+1} {g} ({c*100:.1f}%)" for i, (_, g, c) in enumerate(top3))
+
+        # 51st class IDLE / NON-SIGN rejection (seamless for both 50-class & 51-class checkpoints)
+        if (clf.idle_class_id is not None and cid == clf.idle_class_id) or gloss.upper() == "IDLE":
+            set_flash(
+                "IDLE / NON-SIGN DETECTED -- Ready",
+                (115, 95, 45),
+                icon="cross",
+                duration=1.4,
+            )
+            print(f"[{mode_label}] REJECTED CLASS #50 IDLE ({conf*100:.1f}%) | {top3_str}")
+            return
 
         # Guardrail 1: Reject unclear / low-confidence captures in Communication Mode (< 40%)
         if app_mode == "communication" and conf < COMM_MIN_CONF:
@@ -1708,6 +1836,7 @@ def run_live_webcam(
     print("  [BACKSPACE] (Comm Mode) Undo last word (or hold Crossed-Wrists 0.7s)")
     print("  [ENTER]     (Comm Mode) Translate full sentence (or hold Thumbs-Up 0.7s)")
     print("  [K]         Toggle debug MediaPipe skeleton overlay on webcam (default ON)")
+    print("  [T]         Toggle offline Text-to-Speech (pyttsx3 daemon thread, 0 MB VRAM)")
     print("  [A]         Toggle opt-in Auto Mode | [TAB] Flip ISL <-> ASL | [V] Test clip")
     print("  [P]         Pause/Resume bot | [- / +] Speed (default 0.5x) | [C] Clear | [Q] Quit\n")
 
@@ -1882,11 +2011,12 @@ def run_live_webcam(
                         auto_armed = False
                         hands_rested_since = None
                         post_sign_cooldown_until = now + POST_SIGN_COOLDOWN_SEC
+                        eng_out = log_and_speak_turn(phrase_tokens)
                         set_flash("GESTURE SEND: Translating full sentence!", (35, 165, 80), icon="check")
                         play_translation(
                             phrase_tokens,
                             f"TRANSLATION ({tgt_lang().upper()}) -- Full Sentence",
-                            badge=f"Translated: {gloss_to_english(phrase_tokens, source_lang=src_lang())}",
+                            badge=f"Translated: {eng_out}",
                         )
                 else:
                     undo_hold_start = None
@@ -1938,6 +2068,8 @@ def run_live_webcam(
                 phrase_tokens=phrase_tokens,
                 english_sentence=eng_text,
                 last_top3=last_top3,
+                tts_enabled=tts_enabled,
+                transcript_log=list(transcript_log),
             )
 
             # 4. Compose Right Pane (2.5D/3D-Shaded Articulated Bot)
@@ -2017,6 +2149,18 @@ def run_live_webcam(
             elif key in (ord("k"), ord("K")):
                 show_debug_overlay = not show_debug_overlay
                 print(f"[OVERLAY] Debug skeleton overlay: {'ON' if show_debug_overlay else 'OFF'}")
+            elif key in (ord("t"), ord("T")):
+                if not tts_worker.available:
+                    set_flash("TTS unavailable (install pyttsx3)", (40, 85, 185), icon="cross")
+                else:
+                    tts_enabled = not tts_enabled
+                    set_flash(
+                        f"OFFLINE TTS: {'ENABLED' if tts_enabled else 'MUTED'} (0 MB VRAM)",
+                        (35, 145, 95) if tts_enabled else (65, 75, 95),
+                        icon="check",
+                        duration=1.3,
+                    )
+                    print(f"[TTS] Offline speech: {'ON' if tts_enabled else 'OFF'}")
             elif key == 32:  # SPACE -> Start/Stop Toggle (max 4.5s)
                 if auto_mode:
                     auto_mode = False
@@ -2077,18 +2221,20 @@ def run_live_webcam(
                     pick = key - ord("1")
                     if pick < len(last_top3):
                         cid, gloss, conf = last_top3[pick]
-                        phrase_tokens[-1] = (cid, gloss, id_to_pos[cid])
-                        set_flash(f"SWAPPED TO #{pick+1}: {gloss} ({conf*100:.1f}%)", (42, 130, 175), icon="check")
-                        play_translation(phrase_tokens, f"TRANSLATION ({tgt_lang().upper()}) -- Signing Bot", badge=f"Swapped to '{gloss}'")
+                        if cid in id_to_pos and gloss.upper() != "IDLE":
+                            phrase_tokens[-1] = (cid, gloss, id_to_pos[cid])
+                            set_flash(f"SWAPPED TO #{pick+1}: {gloss} ({conf*100:.1f}%)", (42, 130, 175), icon="check")
+                            play_translation(phrase_tokens, f"TRANSLATION ({tgt_lang().upper()}) -- Signing Bot", badge=f"Swapped to '{gloss}'")
             elif key == 8:  # BACKSPACE
                 perform_undo(via_gesture=False)
             elif key in (13, 10):  # ENTER
                 if app_mode == "communication":
                     if phrase_tokens:
+                        eng_out = log_and_speak_turn(phrase_tokens)
                         play_translation(
                             phrase_tokens,
                             f"TRANSLATION ({tgt_lang().upper()}) -- Full Sentence",
-                            badge=f"English: {gloss_to_english(phrase_tokens, source_lang=src_lang())}",
+                            badge=f"English: {eng_out}",
                         )
                     else:
                         set_flash("Buffer empty -- press [SPACE] to sign!", (50, 85, 145), icon="cross")
@@ -2099,11 +2245,12 @@ def run_live_webcam(
                 demo_glosses = ["WE", "PAINT", "RED", "HOUSE"] if direction == "asl_to_isl" else ["WE", "RED", "HOUSE", "PAINT"]
                 phrase_tokens = [by_gloss[g] for g in demo_glosses]
                 last_top3 = []
+                eng_out = log_and_speak_turn(phrase_tokens)
                 set_flash(f"MANUAL DEMO: {' '.join(demo_glosses)}", (45, 115, 175), icon="check")
                 play_translation(
                     phrase_tokens,
                     f"TRANSLATION ({tgt_lang().upper()}) -- Demo Sentence",
-                    badge=f"English: {gloss_to_english(phrase_tokens, source_lang=src_lang())}",
+                    badge=f"English: {eng_out}",
                 )
             elif key == 9:  # TAB -> Flip ISL <-> ASL
                 direction = "isl_to_asl" if direction == "asl_to_isl" else "asl_to_isl"
@@ -2138,6 +2285,7 @@ def run_live_webcam(
                 if app_mode == "training":
                     load_active_challenge_reference()
 
+    tts_worker.close()
     cap.release()
     cv2.destroyAllWindows()
 
